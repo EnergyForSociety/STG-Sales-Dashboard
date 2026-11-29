@@ -294,7 +294,8 @@ window.STAR_PAGES = (function () {
         }).filter(function (r) { return Math.abs(r.c) > 0.5 || Math.abs(r.p || 0) > 0.5; });
         var order = ['น้ำมัน', 'LPG', 'NGV', 'Non-Oil'];
         var groups = Array.from(new Set(units.map(function (r) { return r.g; }))).sort(function (a, b) { var x = order.indexOf(a), y = order.indexOf(b); return (x < 0 ? 9 : x) - (y < 0 ? 9 : y); });
-        var selUi = st.sel != null && units.some(function (r) { return r.ui === st.sel; }) ? st.sel : (units.slice().sort(function (a, b) { return b.c - a.c; })[0] || {}).ui;
+        /* ยังไม่เลือกสถานี (หรือสถานีที่เลือกไม่อยู่ในตัวกรอง) → แผงขวาแสดงผลรวมของทุกหน่วยในตัวกรอง · กดแถวเดิมซ้ำ = กลับไปดูผลรวม */
+        var selUi = st.sel != null && units.some(function (r) { return r.ui === st.sel; }) ? st.sel : null;
         var rows = [], selected = null;
         groups.forEach(function (g) {
           rows.push({ isGroup: true, isRow: false, name: g });
@@ -302,30 +303,45 @@ window.STAR_PAGES = (function () {
             var on = r.ui === selUi, full = r.have >= days || /NGV|สำนักงาน|ค่าเช่า|7-Eleven/.test(r.u.station_name + r.main);
             var row = { isGroup: false, isRow: true, ui: r.ui, co: r.u.company, name: S.unitLabel(r.u), unit: r.main, c: r.c, p: r.p, cur: S.mb(r.c), prev: r.p == null ? '–' : S.mb(r.p), diff: S.diffTxt(r.c, r.p),
               share: S.fmt(r.sh, 1) + '%', days: r.have + '/' + days, last: S.unitLast[r.ui] >= 0 ? S.iso(S.unitLast[r.ui]) : '–', group: g, mapping: g === 'NGV', chip: chip(r.u.company), pressed: String(on),
-              pick: function () { self.setState({ sel: r.ui }); }, trStyle: on ? 'background: var(--tint)' : '',
+              pick: function () { self.setState({ sel: on ? null : r.ui }); }, trStyle: on ? 'background: var(--tint)' : '',
               diffStyle: NUM + 'font-weight: 500; color: ' + dcol(r.c - (r.p || 0)),
               bar: 'height: 100%; border-radius: 999px; width: ' + (maxShare ? r.sh / maxShare * 100 : 0).toFixed(0) + '%; background: ' + (S.CO_COLOR[r.u.company] || 'var(--sand)'),
               daysStyle: "font-family: 'Outfit', sans-serif; " + (full ? 'color: var(--muted)' : 'color: var(--sandtx); font-weight: 600') };
             if (on) selected = row; rows.push(row);
           });
         });
-        var sel = selected || { co: '', name: 'ไม่มีข้อมูลในตัวกรอง', unit: '', group: '', cur: '–', prev: '–', diff: '', share: '', days: '', last: '', mapping: false, chip: '' };
+        var sel;
+        if (selected) {
+          sel = Object.assign({}, selected, { head: 'สถานีที่เลือก', isOne: true, sub: selected.unit + ' · ' + selected.group, shareLbl: 'สัดส่วนในตัวกรอง', daysLbl: 'วันที่มีรายการ',
+            clear: function () { self.setState({ sel: null }); } });
+        } else {
+          var tc = units.reduce(function (t, r) { return t + r.c; }, 0), tp = c.cp ? units.reduce(function (t, r) { return t + (r.p || 0); }, 0) : null;
+          var lastAll = units.reduce(function (m, r) { return Math.max(m, S.unitLast[r.ui] == null ? -1 : S.unitLast[r.ui]); }, -1);
+          var fullN = units.filter(function (r) { return r.have >= days || /NGV|สำนักงาน|ค่าเช่า|7-Eleven/.test(r.u.station_name + r.main); }).length;
+          var nCo = Array.from(new Set(units.map(function (r) { return r.u.company; })));
+          sel = { head: 'ภาพรวมตามตัวกรอง', isOne: false, co: 'รวม', chip: chip(''), name: units.length ? 'ทุกสถานีและหน่วยธุรกิจ' : 'ไม่มีข้อมูลในตัวกรอง',
+            sub: units.length ? units.length + ' หน่วย · ' + nCo.join(' · ') + ' · ' + groups.join(' / ') + ' · กดแถวในตารางเพื่อดูรายสถานี' : '',
+            cur: units.length ? S.mb(tc) : '–', prev: tp == null ? '–' : S.mb(tp), diff: tp == null ? '' : S.diffTxt(tc, tp), diffStyle: NUM + 'font-weight: 500; color: ' + dcol(tc - (tp || 0)),
+            shareLbl: 'หน่วยที่มีรายการครบทุกวัน', share: units.length ? fullN + '/' + units.length + ' หน่วย' : '–',
+            daysLbl: 'จำนวนวันในช่วง', days: days + ' วัน', last: lastAll >= 0 ? S.iso(lastAll) : '–', mapping: false, clear: function () {} };
+        }
         sel.curLbl = c.label; sel.prevLbl = c.cmpLabel;
+        var inSel = selected ? function (l) { return l[2] === selUi; } : function () { return true; };
         /* กราฟรายวัน */
         var n = Math.max(1, Math.min(c.b, S.MAXDAY) - c.a + 1), d1 = new Array(n).fill(0), d0 = new Array(n).fill(0), has = new Array(n).fill(false);
-        if (selected) {
-          c.cur.forEach(function (l) { if (l[2] === selUi) { d1[l[0] - c.a] += l[7]; has[l[0] - c.a] = true; } });
-          if (c.cp) c.cmp.forEach(function (l) { if (l[2] === selUi && l[0] - c.cp[0] < n) d0[l[0] - c.cp[0]] += l[7]; });
+        if (units.length) {
+          c.cur.forEach(function (l) { if (inSel(l)) { d1[l[0] - c.a] += l[7]; has[l[0] - c.a] = true; } });
+          if (c.cp) c.cmp.forEach(function (l) { if (inSel(l) && l[0] - c.cp[0] < n) d0[l[0] - c.cp[0]] += l[7]; });
         }
         var mx = Math.max.apply(null, d1.concat(d0).concat([1])), X = function (i) { return n === 1 ? 150 : (i / (n - 1) * 296 + 2).toFixed(1); }, Y = function (v) { return (116 - Math.max(0, v) / mx * 108).toFixed(1); };
         sel.pts = d1.map(function (v, i) { return X(i) + ',' + Y(v); }).join(' ');
         sel.ptsPrev = c.cp ? d0.map(function (v, i) { return X(i) + ',' + Y(v); }).join(' ') : '';
-        var gaps = selected ? S.unitGaps(selUi, c.a, c.b) : [];
+        var gaps = selected ? S.unitGaps(selUi, c.a, c.b) : [];   /* ผลรวม: ไม่แสดงจุดวันที่ขาด เพราะแต่ละหน่วยขาดคนละวัน — ดูรายหน่วยได้ในคอลัมน์ "วันที่มีรายการ" */
         sel.miss = gaps.map(function (d) { var x = +X(d - c.a); return 'M' + (x - 2.5) + ',114 a2.5,2.5 0 1,0 5,0 a2.5,2.5 0 1,0 -5,0'; }).join(' ');
         sel.grid = 'M0,116 H300 M0,62 H300 M0,8 H300';
         sel.d0 = S.thDate(c.a); sel.d1 = S.thDate(Math.min(c.b, S.MAXDAY));
         sel.legend = 'สูงสุด ' + S.mb(mx) + '/วัน · ทึบ = ช่วงที่เลือก · ประ = ช่วงเทียบ' + (gaps.length ? ' · จุดส้ม = ไม่พบรายการ ' + gaps.length + ' วัน' : '');
-        sel.chartLbl = 'ยอดขายรายวัน ' + sel.name;
+        sel.chartLbl = 'ยอดขายรายวัน ' + (selected ? sel.name : 'รวมทุกหน่วยในตัวกรอง');
         return { rows: rows, sel: sel };
       }
     };
