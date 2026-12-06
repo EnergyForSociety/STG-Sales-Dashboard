@@ -1777,18 +1777,36 @@ window.STAR_PAGES = (function () {
           lines: !T ? [] : mtd ? [{ color: CUR, v: remain > 0 ? 'ต้องทำวันละ ' + S.mb(Math.max(need, 0)) + ' ใน ' + remain + ' วันที่เหลือ · ตอนนี้เฉลี่ยวันละ ' + S.mb(cur) + ' (' + pbPct(need > 0 ? cur / need * 100 : null, 0) + ' ของที่ต้องการ)' : 'ไม่เหลือวันในช่วง' },
             { color: FC >= T ? '#1E7A46' : '#B42318', v: 'ถ้ายังขายได้เท่านี้ สิ้น' + endW + 'จะ' + (FC >= T ? 'เกินเป้า ' : 'ขาดเป้า ') + S.mb(Math.abs(FC - T)) + ' · ข้อมูลล่าสุด ' + pbDate(M.asof) }]
             : [{ color: gT >= T ? '#1E7A46' : '#B42318', v: (gT >= T ? 'เกินเป้า ' : 'ต่ำกว่าเป้า ') + S.mb(Math.abs(gT - T)) + ' · คำนวณเฉพาะ ' + tgt.length + ' สาขาที่มีเป้า' }] };
-        /* พฤติกรรมลูกค้ารายเดือน: บิลต่อวัน (แท่ง) และลิตรต่อบิล (เส้น — เฉพาะเมื่อเป็นประเภทเดียว) */
+        /* พฤติกรรมลูกค้ารายเดือน: บิลต่อวัน (แท่ง) และลิตรต่อบิลแยกตามประเภท (เส้น) */
         var types = {}; live.forEach(function (r) { types[r.b.type] = 1; }); var oneType = Object.keys(types).length === 1 ? Object.keys(types)[0] : null;
-        var tcRows = mlist.map(function (m) { var b2 = 0, q2 = 0, dd = 0; live.forEach(function (r) { var x = pbMonth(r.b, m); if (x) { b2 += x.b || 0; q2 += x.q || 0; if (x.el > dd) dd = x.el; } }); return { m: m, b: b2, q: q2, d: dd, bd: dd ? b2 / dd : null, lpb: b2 && oneType ? q2 / b2 : null }; });
-        var nT = tcRows.length, bdMax = pbNice(Math.max.apply(null, [1].concat(tcRows.map(function (x) { return x.bd || 0; }))) * 1.7);
-        var lp = tcRows.filter(function (x) { return x.lpb != null; }).map(function (x) { return x.lpb; }), lpLo = lp.length ? Math.min.apply(null, lp) : 0, lpHi = lp.length ? Math.max.apply(null, lp) : 1;
-        var lpY = function (v) { return lpHi > lpLo ? 70 + (v - lpLo) / (lpHi - lpLo) * 24 : 82; };
-        var tcLine = tcRows.map(function (x, j) { return x.lpb != null ? [j, lpY(x.lpb) / 100 * bdMax, pbYmLabel(x.m) + ': ' + S.fmt(x.lpb, 1) + ' ลิตร/บิล'] : null; }).filter(Boolean);
-        var tc = pbLine(nT, oneType ? [{ name: 'ลิตรต่อบิล (เส้น · แกนแยก)', color: PRV, pts: tcLine, dots: true, width: 2.5 }] : [], tcRows.map(function (x, j) { return [j, pbYmLabel(x.m)]; }),
-          { max: bdMax, yfmt: function (v) { return S.fmt(v, 0); }, legExtra: [{ v: 'บิลต่อวัน (แท่ง · แกนซ้าย)', st: 'background: ' + CUR }], note: oneType ? '' : 'ลิตรต่อบิลของ LPG กับน้ำมันเทียบกันไม่ได้ — เลือกประเภทธุรกิจหรือสาขาเพื่อดูเส้นลิตรต่อบิล' });
+        /* ลิตรต่อบิลแยกตามประเภท (LPG กับน้ำมันไม่รวมกัน) — แต่ละประเภทมีแถบแกนของตัวเองเหนือแท่ง */
+        var tyList = ['OIL', 'LPG'].filter(function (t) { return types[t]; });
+        var TY_COL = { OIL: 'var(--c-tgt)', LPG: 'var(--c-prev)' };
+        var tcRows = mlist.map(function (m) {
+          var b2 = 0, q2 = 0, dd = 0, bt = {}, qt = {};
+          live.forEach(function (r) { var x = pbMonth(r.b, m); if (x) { b2 += x.b || 0; q2 += x.q || 0; if (x.el > dd) dd = x.el; var t = r.b.type; if (x.b && x.q != null) { bt[t] = (bt[t] || 0) + x.b; qt[t] = (qt[t] || 0) + x.q; } } });
+          var lt = {}; tyList.forEach(function (t) { lt[t] = bt[t] ? qt[t] / bt[t] : null; });
+          return { m: m, b: b2, q: q2, d: dd, bd: dd ? b2 / dd : null, lpb: b2 && oneType ? q2 / b2 : null, lt: lt, qt: qt };
+        });
+        var nT = tcRows.length, bdMax = pbNice(Math.max.apply(null, [1].concat(tcRows.map(function (x) { return x.bd || 0; }))) * 1.9);
+        var bands = tyList.length > 1 ? { OIL: [82, 96], LPG: [62, 76] } : { OIL: [70, 94], LPG: [70, 94] };
+        var tySeries = [], tyLabs = [];
+        tyList.forEach(function (t) {
+          var vs = tcRows.map(function (x) { return x.lt[t]; }).filter(function (v) { return v != null; });
+          if (!vs.length) return;
+          var lo = Math.min.apply(null, vs), hi = Math.max.apply(null, vs), bd = bands[t];
+          var yy = function (v) { return hi > lo ? bd[0] + (v - lo) / (hi - lo) * (bd[1] - bd[0]) : (bd[0] + bd[1]) / 2; };
+          var pts = tcRows.map(function (x, j) { return x.lt[t] != null ? [j, yy(x.lt[t]) / 100 * bdMax, pbYmLabel(x.m) + ' · ' + PB_TYPE[t] + ': ' + S.fmt(x.lt[t], 1) + ' ลิตร/บิล'] : null; }).filter(Boolean);
+          tySeries.push({ name: 'ลิตรต่อบิล ' + PB_TYPE[t] + ' (เส้น · แกนแยก)', color: TY_COL[t], pts: pts, dots: true, width: 3 });
+          pts.forEach(function (p2) { tyLabs.push({ j: p2[0], y: p2[1], v: S.fmt(tcRows[p2[0]].lt[t], 1), c: TY_COL[t], below: tyList.length > 1 && t === 'LPG' }); });
+        });
+        var tc = pbLine(nT, tySeries, tcRows.map(function (x, j) { return [j, pbYmLabel(x.m)]; }),
+          { max: bdMax, yfmt: function (v) { return S.fmt(v, 0); }, legExtra: [{ v: 'บิลต่อวัน (แท่ง · แกนซ้าย)', st: 'background: ' + CUR }],
+            note: tyList.length > 1 ? 'ลิตรต่อบิลของ LPG กับน้ำมันแสดงเป็นคนละเส้น คนละแกน (ไม่บวกรวม) — ความสูงของเส้นเทียบได้เฉพาะในประเภทเดียวกัน ดูตัวเลขบนจุดหรือกด "ตาราง"' : '' });
         tc.bars = tcRows.map(function (x, j) { return { st: 'left: ' + tc.X(j).toFixed(2) + '%; width: ' + (60 / Math.max(nT, 1)).toFixed(2) + '%; height: ' + (x.bd ? x.bd / bdMax * 100 : 0).toFixed(1) + '%; background: ' + (ML.indexOf(x.m) >= 0 ? CUR : 'var(--c-dim)'), tip: pbYmLabel(x.m) + ': ' + S.fmt(x.bd, 1) + ' บิล/วัน · ' + S.fmt(x.b, 0) + ' บิล ใน ' + x.d + ' วัน' }; });
+        var halo = '; text-shadow: 0 0 3px var(--c-halo), 0 0 3px var(--c-halo), 0 0 6px var(--c-halo)';
         tc.labs = tcRows.map(function (x, j) { return x.bd ? { st: 'left: ' + tc.X(j).toFixed(2) + '%; bottom: ' + (x.bd / bdMax * 100).toFixed(1) + '%; color: var(--ink); transform: translate(-50%, -4px)', v: S.fmt(x.bd, 1) } : null; }).filter(Boolean)
-          .concat(tcLine.map(function (p) { var x = tcRows[p[0]]; return { st: 'left: ' + tc.X(p[0]).toFixed(2) + '%; bottom: ' + (p[1] / bdMax * 100).toFixed(1) + '%; color: #4F7A1A; font-weight: 600', v: S.fmt(x.lpb, 1) }; }));
+          .concat(tyLabs.map(function (l) { return { st: 'left: ' + tc.X(l.j).toFixed(2) + '%; bottom: ' + (l.y / bdMax * 100).toFixed(1) + '%; color: ' + l.c + '; font-weight: 700' + halo + (l.below ? '; transform: translate(-50%, 22px)' : ''), v: l.v }; }));
         tc.sub = (oneType ? PB_TYPE[oneType] + ' · ' : '') + 'บิลต่อวัน = จำนวนบิล ÷ วันที่มีข้อมูล · ลิตรต่อบิล = ปริมาณ ÷ บิล · แท่งสีเด่น = ช่วงที่เลือก · แท่งสีจาง = เดือนอื่น';
         /* ---------- ปุ่ม "ตาราง" ของแต่ละกราฟ: แสดงข้อมูลชุดเดียวกับกราฟเป็นตาราง + ส่งออก CSV ---------- */
         var TBL = st.pbTbl || {};
@@ -1823,7 +1841,7 @@ window.STAR_PAGES = (function () {
           monthly: mkTb('monthly', 'ยอดรายเดือน', [['เดือน (• = ในช่วงที่เลือก)'], ['ยอดขาย (บาท)', 1], ['เป้า', 1], ['% เป้า', 1], ['สาขา', 1]], tMon),
           dow: mkTb('dow', 'วันในสัปดาห์', [['วัน'], ['ยอดเฉลี่ยต่อวัน', 1], ['เทียบค่าเฉลี่ย', 1], ['จำนวนวัน', 1]], tDow),
           hours: mkTb('hours', 'รายชั่วโมง', [['ช่วงเวลา'], ['ยอดขาย (บาท)', 1], ['บิล', 1], ['บาท/บิล', 1], ['สัดส่วน', 1]], tHr),
-          tcta: mkTb('tcta', 'พฤติกรรมลูกค้า', [['เดือน'], ['บิล', 1], ['วันที่มีข้อมูล', 1], ['บิล/วัน', 1], ['ปริมาณ (ลิตร)', 1], ['ลิตร/บิล', 1]], tcRows.map(function (x) { return [pbYmLabel(x.m) + (ML.indexOf(x.m) >= 0 ? ' •' : ''), cell(x.b, nf(x.b)), cell(x.d, String(x.d)), cell(x.bd, nf(x.bd, 1)), cell(x.q, oneType ? nf(x.q) : '–'), cell(x.lpb, nf(x.lpb, 1))]; })),
+          tcta: mkTb('tcta', 'พฤติกรรมลูกค้า', [['เดือน'], ['บิล', 1], ['วันที่มีข้อมูล', 1], ['บิล/วัน', 1]].concat(tyList.reduce(function (a, t) { return a.concat([['ปริมาณ ' + PB_TYPE[t] + ' (ลิตร)', 1], ['ลิตร/บิล ' + PB_TYPE[t], 1]]); }, [])), tcRows.map(function (x) { return [pbYmLabel(x.m) + (ML.indexOf(x.m) >= 0 ? ' •' : ''), cell(x.b, nf(x.b)), cell(x.d, String(x.d)), cell(x.bd, nf(x.bd, 1))].concat(tyList.reduce(function (a, t) { return a.concat([cell(x.qt[t], nf(x.qt[t])), cell(x.lt[t], nf(x.lt[t], 1))]); }, [])); })),
           mem: mkTb('mem', 'สมาชิกรายเดือน', [['เดือน'], ['รายการสมาชิก', 1], ['% ของบิล', 1], ['บัตร Active', 1]], tMem)
         };
         /* ---------- สถานะข้อมูล ---------- */
