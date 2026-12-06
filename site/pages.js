@@ -1305,5 +1305,355 @@ window.STAR_PAGES = (function () {
     };
   };
 
-  return { 'Main.dc.html': Main, 'Products.dc.html': Products, 'Stations.dc.html': Stations, 'Wholesale.dc.html': Wholesale, 'Profit.dc.html': Profit, 'Cash.dc.html': Cash, 'Ops.dc.html': Ops, 'Strategy.dc.html': Strategy, 'Project.dc.html': Project, 'Maint.dc.html': Maint, 'Issues.dc.html': Issues };
+
+  /* ================= PT Business Intelligence — ยอดขายหน้าสถานี PT จาก Power BI (POS) ================= */
+  /* ข้อมูล: data/ptbi.json จาก scripts/import_ptbi.py (ดึงผ่าน Fabric IQ MCP แบบอ่านอย่างเดียว) — แยกจากยอด TRCloud ห้ามนำมาบวกกัน
+     กติกา: รวมยอดแบบถ่วงน้ำหนัก (ΣA/ΣB) ไม่เฉลี่ย % ข้ามสาขา · ไม่บวกปริมาณต่างประเภทเชื้อเพลิง · ค่าว่าง = ไม่มีข้อมูล (ไม่ใช่ 0)
+     · บัตรสมาชิก Active นับไม่ซ้ำภายในสาขาเท่านั้น ไม่รวมข้ามสาขา · ยอดเป้าเทียบกับยอดก่อนส่วนลดตามรายงาน Power BI เดิม */
+  var PB_TYPE = { LPG: 'LPG', OIL: 'น้ำมัน' };
+  var PB_TH = { on: 100, monitor: 95, warning: 85, vol_drop: -10, tx_drop: -10, mem_drop: -15, disc_x: 2, stale: 2 };
+  var PB_SEV = { Normal: ['#E3F2E8', '#1E7A46'], Monitor: ['#FDF1D3', '#7A5300'], Warning: ['#FDE3CF', '#9A3412'], Critical: ['#FCE4E1', '#B42318'], 'Data Unavailable': ['var(--tint)', 'var(--muted)'] };
+  var PB_SEV_TH = { Normal: 'ปกติ', Monitor: 'เฝ้าระวัง', Warning: 'เตือน', Critical: 'วิกฤต', 'Data Unavailable': 'ไม่มีข้อมูล' };
+  var PB_DOW = ['อา.', 'จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.', 'ส.'];
+  var pbDim = function (ym) { var y = +ym.slice(0, 4), m = +ym.slice(5, 7); return new Date(Date.UTC(y, m, 0)).getUTCDate(); };
+  var pbPrevYm = function (ym, k) { var y = +ym.slice(0, 4), m = +ym.slice(5, 7) - (k || 1); while (m < 1) { m += 12; y -= 1; } return y + '-' + (m < 10 ? '0' : '') + m; };
+  var pbYmLabel = function (ym) { return S.thMonth(+ym.slice(0, 4), +ym.slice(5, 7) - 1); };
+  var pbDate = function (iso) { return iso ? S.thDate(S.dayOf(iso)) : '–'; };
+  var pbPct = function (v, dp) { return v == null || !isFinite(v) ? 'N/A' : S.fmt(v, dp == null ? 1 : dp) + '%'; };
+  var pbChg = function (v) { return v == null || !isFinite(v) ? 'N/A' : (v >= 0 ? '+' : '−') + S.fmt(Math.abs(v), 1) + '%'; };
+  var pbSevSt = function (s) { var c = PB_SEV[s] || PB_SEV['Data Unavailable']; return 'font-size: 12px; font-weight: 600; padding: 2px 9px; border-radius: 999px; white-space: nowrap; background: ' + c[0] + '; color: ' + c[1]; };
+  var pbDiv = function (a, b) { return a != null && b ? a / b : null; };
+
+  /* ยอดของสาขาหนึ่งในเดือนหนึ่ง — เดือนที่ยังไม่จบใช้ข้อมูลรายวันถึงวันที่ครบวันเท่านั้น (ตัดวันที่ refresh ระหว่างวัน) */
+  function pbMonth(b, ym) {
+    var row = (b.monthly || []).filter(function (r) { return r[0] === ym; })[0];
+    if (!b.ok || !row || row[1] == null) return null;
+    var dim = pbDim(ym), cym = b.complete.slice(0, 7), o;
+    if (ym === cym) {
+      var ds = b.daily.filter(function (r) { return r[0].slice(0, 7) === ym && r[0] <= b.complete; });
+      var g = 0, d = 0, q = 0, bl = 0, mt = 0, n = 0, mtNull = 0;
+      ds.forEach(function (r) { g += r[1] || 0; d += r[2] || 0; q += r[3] || 0; bl += r[4] || 0; if (r[5] == null) mtNull++; else mt += r[5]; if (r[1]) n++; });
+      o = { g: g, d: d, v: (g - d) * 7 / 107, q: q, b: bl, n: n, mt: mt, mc: row[8], mcPartial: !!b.partial_day && b.partial_day.slice(0, 7) === ym, tg: row[9], el: +b.complete.slice(8, 10), mtd: true, mtNull: mtNull };
+    } else if (ym > cym) return null;
+    else o = { g: row[1], d: row[2] || 0, v: row[3], q: row[4], b: row[5], n: row[6], mt: row[7], mc: row[8], tg: row[9], el: dim, mtd: false };
+    o.dim = dim; o.ym = ym;
+    var first = (b.monthly.filter(function (r) { return r[1] != null; })[0] || [])[0];
+    o.startPartial = ym === first && o.n < o.el;           // เดือนแรกที่มีข้อมูลในระบบ (เปิดใช้ POS กลางเดือน)
+    o.gap = !o.startPartial && o.n < o.el;                  // มีวันที่ไม่มียอดขายในช่วง → ข้อมูลอาจไม่ครบ
+    o.ttd = o.tg ? o.tg * o.el / dim : null;                // เป้าสะสมถึงวันที่ข้อมูลครบ
+    o.fc = o.mtd ? o.g / o.el * dim : o.g;                  // ประมาณการสิ้นเดือน = ค่าเฉลี่ยต่อวัน × จำนวนวันของเดือน (ตาม Forecast_CurrentMonth)
+    return o;
+  }
+  /* ยอดช่วงวันที่ 1..k ของเดือน จากข้อมูลรายวัน (ใช้เทียบช่วงวันเดียวกันของเดือนก่อน) */
+  function pbDays(b, ym, k) {
+    var ds = b.daily.filter(function (r) { return r[0].slice(0, 7) === ym && +r[0].slice(8, 10) <= k && r[0] <= b.complete; });
+    if (!ds.length || +ds[ds.length - 1][0].slice(8, 10) < k) return null;
+    var o = { g: 0, d: 0, q: 0, b: 0, mt: 0 };
+    ds.forEach(function (r) { o.g += r[1] || 0; o.d += r[2] || 0; o.q += r[3] || 0; o.b += r[4] || 0; o.mt += r[5] || 0; });
+    return o;
+  }
+  function pbSum(list, k) { var t = 0, n = 0; list.forEach(function (x) { if (x && x[k] != null) { t += x[k]; n++; } }); return n ? t : null; }
+
+  var PTBI = function (Base) {
+    return class extends Base {
+      __filters() {
+        var SS = S.S, D = S.data.ptbi || { branches: [], meta: {} };
+        var months = Array.from(new Set([].concat.apply([], D.branches.filter(function (b) { return b.ok; }).map(function (b) { return b.monthly.filter(function (r) { return r[1] != null; }).map(function (r) { return r[0]; }); })))).sort().reverse();
+        var cym = (D.meta.asof || '').slice(0, 7);
+        return { rows: [[
+          { label: 'บริษัท', options: function () { return [['', 'ทุกบริษัท (STG + STP)'], ['STG', 'STG'], ['STP', 'STP']]; }, get: function () { return SS.pbCo || ''; }, set: function (v) { SS.pbCo = v; SS.pbBr = ''; } },
+          { label: 'ประเภทธุรกิจ', options: function () { return [['', 'ทุกประเภท'], ['LPG', 'LPG'], ['OIL', 'น้ำมัน']]; }, get: function () { return SS.pbType || ''; }, set: function (v) { SS.pbType = v; SS.pbBr = ''; } },
+          { label: 'สาขา', flex: '1 1 230px', options: function () {
+            return [['', 'ทุกสาขาที่มีข้อมูล']].concat(D.branches.filter(function (b) { return (!SS.pbCo || b.company === SS.pbCo) && (!SS.pbType || b.type === SS.pbType); })
+              .map(function (b) { return [b.code, b.sid + ' · ' + b.name + (b.ok ? '' : ' (ไม่มีข้อมูล)')]; })); },
+            get: function () { return SS.pbBr || ''; }, set: function (v) { SS.pbBr = v; } },
+          { label: 'เดือน', flex: '1 1 200px', options: function () { return months.map(function (m) { return [m, pbYmLabel(m) + (m === cym ? ' (MTD ถึง ' + pbDate(D.meta.asof) + ')' : '')]; }); },
+            get: function () { return SS.pbYm && months.indexOf(SS.pbYm) >= 0 ? SS.pbYm : months[0]; }, set: function (v) { SS.pbYm = v; } }]],
+          reset: function () { SS.pbCo = ''; SS.pbType = ''; SS.pbBr = ''; SS.pbYm = ''; },
+          note: function () {
+            return 'แหล่งข้อมูล Power BI · ' + (D.meta.workspace || '') + ' (POS หน้าสถานี) · แยกจากยอด TRCloud ในหน้าอื่น ห้ามนำมาบวกกัน · เดือนที่ยังไม่จบแสดงแบบ MTD ถึงวันที่ข้อมูลครบวัน'
+              + ' · ตัวกรองใช้กับทุกส่วนของหน้านี้และไฟล์ CSV'; } };
+      }
+      renderVals() {
+        var th = this.__theme(), p = th.p, SS = S.S, self = this, st = this.state || {};
+        var D = S.data.ptbi;
+        if (!D || !D.branches) return Object.assign(th, { pt: stamp(), pb: { empty: true, emptyMsg: 'ยังไม่มีข้อมูล PT Business Intelligence — รัน python3 scripts/import_ptbi.py (ดู docs/PTBI-DATA-INTEGRATION.md)', kpis: [], kpis2: [], rank: [], risks: [], ins: [], status: [], daily: [], monthly: [], prods: [], dow: [], hours: [], drivers: [], mem: [], lpg: [], oil: [], na: [] } });
+        var M = D.meta, TH = Object.assign({}, PB_TH, M.thresholds || {});
+        var all = D.branches;
+        var scope = all.filter(function (b) { return (!SS.pbCo || b.company === SS.pbCo) && (!SS.pbType || b.type === SS.pbType) && (!SS.pbBr || b.code === SS.pbBr); });
+        var months = Array.from(new Set([].concat.apply([], all.filter(function (b) { return b.ok; }).map(function (b) { return b.monthly.filter(function (r) { return r[1] != null; }).map(function (r) { return r[0]; }); })))).sort();
+        var ym = SS.pbYm && months.indexOf(SS.pbYm) >= 0 ? SS.pbYm : months[months.length - 1];
+        var pym = pbPrevYm(ym, 1), lym = pbPrevYm(ym, 12), dim = pbDim(ym);
+        var R = scope.map(function (b) {
+          var c = pbMonth(b, ym), pm = null, ly = null;
+          if (c) {
+            if (c.mtd) { var x = pbDays(b, pym, Math.min(c.el, pbDim(pym))); pm = x; }
+            else { var y = pbMonth(b, pym); pm = y && !y.startPartial ? y : null; }
+            var z = pbMonth(b, lym); ly = z && !z.startPartial && !z.mtd ? z : null;
+          }
+          return { b: b, c: c, pm: pm, ly: ly };
+        });
+        var live = R.filter(function (r) { return r.c; });
+        var mtd = live.some(function (r) { return r.c.mtd; });
+        var el = live.length ? Math.max.apply(null, live.map(function (r) { return r.c.el; })) : 0;
+        var C = live.map(function (r) { return r.c; });
+        var G = pbSum(C, 'g'), Dc = pbSum(C, 'd'), V = pbSum(C, 'v'), Bl = pbSum(C, 'b');
+        var tgt = live.filter(function (r) { return r.c.tg; });
+        var gT = pbSum(tgt.map(function (r) { return r.c; }), 'g'), T = pbSum(tgt.map(function (r) { return r.c; }), 'tg'), TTD = pbSum(tgt.map(function (r) { return r.c; }), 'ttd');
+        var FC = pbSum(tgt.map(function (r) { return r.c; }), 'fc'), FCall = pbSum(C, 'fc');
+        var qBy = function (list, t) { return pbSum(list.filter(function (r) { return r.b.type === t; }).map(function (r) { return r.c; }), 'q'); };
+        var qL = qBy(live, 'LPG'), qO = qBy(live, 'OIL');
+        var daily = pbSum(C.map(function (c) { return { v: c.g / c.el }; }), 'v');
+        /* MoM: เทียบช่วงวันเดียวกัน (MTD) หรือทั้งเดือน — เฉพาะสาขาที่มีข้อมูลทั้งสองช่วง */
+        var momL = live.filter(function (r) { return r.pm; }), momC = pbSum(momL.map(function (r) { return r.c; }), 'g'), momP = pbSum(momL.map(function (r) { return r.pm; }), 'g');
+        var yoyL = live.filter(function (r) { return r.ly; });
+        var yoyC = mtd ? pbSum(yoyL.map(function (r) { return { v: r.c.g / r.c.el }; }), 'v') : pbSum(yoyL.map(function (r) { return r.c; }), 'g');
+        var yoyP = mtd ? pbSum(yoyL.map(function (r) { return { v: r.ly.g / r.ly.dim }; }), 'v') : pbSum(yoyL.map(function (r) { return r.ly; }), 'g');
+        /* YTD และประมาณการทั้งปี */
+        var yr = ym.slice(0, 4), ytd = 0, ytdN = new Set(), ytdStart = 0;
+        live.forEach(function (r) { r.b.monthly.forEach(function (m) { if (m[0].slice(0, 4) === yr && m[0] < ym && m[1] != null) { ytd += m[1]; ytdN.add(r.b.code); } }); ytd += r.c.g; });
+        live.forEach(function (r) { var f = (r.b.monthly.filter(function (m) { return m[1] != null; })[0] || [''])[0]; if (f > yr + '-01') ytdStart++; });
+        var fy = ym.slice(5) === '12' ? ytd - G + FCall : null;
+        /* สถานะรายสาขา */
+        var sevOf = function (v) { return v == null ? 'Data Unavailable' : v >= TH.on ? 'Normal' : v >= TH.monitor ? 'Monitor' : v >= TH.warning ? 'Warning' : 'Critical'; };
+        var rows = R.map(function (r) {
+          var b = r.b, c = r.c;
+          if (!c) return { r: r, sev: 'Data Unavailable', pace: null };
+          var pace = c.tg ? (c.mtd ? c.g / c.ttd : c.g / c.tg) * 100 : null;
+          return { r: r, pace: pace, fa: c.tg ? c.fc / c.tg * 100 : null, sev: b.stale ? 'Data Unavailable' : sevOf(pace),
+            mom: r.pm ? (c.g / r.pm.g - 1) * 100 : null, yoy: r.ly ? ((c.mtd ? c.g / c.el : c.g) / (c.mtd ? r.ly.g / r.ly.dim : r.ly.g) - 1) * 100 : null,
+            gd: c.g / c.el, qd: c.q != null ? c.q / c.el : null, bd: c.b / c.el, bpb: pbDiv(c.g, c.b), lpb: pbDiv(c.q, c.b), mp: c.mt != null && c.b ? c.mt / c.b * 100 : null };
+        });
+        var onT = rows.filter(function (x) { return x.sev === 'Normal'; }).length, risk = rows.filter(function (x) { return x.sev === 'Warning' || x.sev === 'Critical'; }).length;
+        var incomplete = rows.filter(function (x) { return !x.r.c || x.r.b.stale || x.r.c.gap || x.r.c.startPartial || !x.r.c.tg; }).length;
+        var period = mtd ? '1–' + el + ' ' + pbYmLabel(ym) : pbYmLabel(ym);
+        var cov = live.length + '/' + scope.length + ' สาขา';
+        var kpis = [
+          { label: 'ยอดขายก่อนส่วนลด', value: S.fmt(G / 1e6 * p, 2), unit: 'ล้านบาท', color: 'var(--brand)', note: period + ' · รวม VAT · ' + cov },
+          { label: mtd ? 'Target Pace (เทียบเป้าสะสม)' : 'ทำได้ตามเป้า', value: T ? S.fmt((mtd ? gT / TTD : gT / T) * 100 * p, 1) : 'N/A', unit: T ? '%' : '', color: T ? (sevOf(mtd ? gT / TTD * 100 : gT / T * 100) === 'Normal' ? '#1E7A46' : '#B42318') : '#8C7B80',
+            note: T ? 'ยอด ' + S.mb(gT) + ' ÷ เป้า' + (mtd ? 'สะสม ' + S.mb(TTD) : ' ' + S.mb(T)) + ' · ' + tgt.length + ' สาขาที่มีเป้า' : 'ไม่มีเป้าในสาขาที่เลือก' },
+          { label: 'ประมาณการสิ้นเดือน', value: mtd ? S.fmt(FCall / 1e6 * p, 2) : S.fmt(G / 1e6 * p, 2), unit: 'ล้านบาท', color: '#C49A76',
+            note: mtd ? 'ค่าเฉลี่ยต่อวันรายสาขา × ' + dim + ' วัน · ' + (T ? S.fmt(FC / T * 100, 1) + '% ของเป้าเดือน ' + S.mb(T) : 'ไม่มีเป้า') : 'เดือนจบแล้ว = ยอดจริง' },
+          { label: 'MoM ' + (mtd ? '(ช่วงวันเดียวกัน)' : ''), value: momP ? pbChg((momC / momP - 1) * 100) : 'N/A', unit: '', color: momP && momC >= momP ? '#1E7A46' : '#B42318',
+            note: momP ? 'เทียบ ' + (mtd ? '1–' + el + ' ' : '') + pbYmLabel(pym) + ' · ' + momL.length + ' สาขาที่เทียบได้' : 'ไม่มีข้อมูลเดือนก่อนที่เทียบได้' }
+        ];
+        var k2 = function (l, v, n, c) { return { label: l, value: v, note: n || '', color: c || 'var(--line2)' }; };
+        var kpis2 = [
+          k2('ส่วนลด', S.mb(Dc), pbPct(pbDiv(Dc, G) * 100, 2) + ' ของยอดก่อนส่วนลด'),
+          k2('ยอดหลังส่วนลด (รวม VAT)', S.mb(G - Dc), 'ไม่รวม VAT ' + S.mb(G - Dc - V) + ' · VAT ' + S.mb(V)),
+          k2('ปริมาณ LPG', qL != null ? S.fmt(qL, 0) + ' ล.' : 'N/A', 'หน่วยตามระบบ POS (ลิตร) · ไม่รวมกับน้ำมัน'),
+          k2('ปริมาณน้ำมัน', qO != null ? S.fmt(qO, 0) + ' ล.' : 'N/A', 'เฉพาะเชื้อเพลิง (ไม่รวมน้ำมันหล่อลื่น)'),
+          k2('จำนวนบิล', S.fmt(Bl, 0), 'บิลไม่ซ้ำ ไม่รวมบิลยกเลิก · ' + S.fmt(pbDiv(Bl, el), 0) + ' บิล/วัน'),
+          k2('ยอดเฉลี่ยต่อบิล', S.fmt(pbDiv(G, Bl), 0) + ' บาท', 'Σยอด ÷ Σบิล (ถ่วงน้ำหนัก)'),
+          k2('ยอดเฉลี่ยต่อวัน', S.mb(daily), 'ผลรวมค่าเฉลี่ยต่อวันของแต่ละสาขา'),
+          k2('เป้ายอดขายเดือนนี้', T ? S.mb(T) : 'N/A', mtd && T ? 'เป้าสะสมถึงวันที่ ' + el + ': ' + S.mb(TTD) : (T ? tgt.length + ' สาขาที่มีเป้า' : '')),
+          k2('YTD ' + (+yr + 543), S.mb(ytd), 'ม.ค.–' + pbYmLabel(ym) + (ytdStart ? ' · ' + ytdStart + ' สาขาเริ่มมีข้อมูลระหว่างปี' : '')),
+          k2('ประมาณการทั้งปี', fy != null ? S.mb(fy) : 'N/A', fy != null ? 'ยอดจริง ม.ค.–พ.ย. + ประมาณการ ธ.ค.' : 'แสดงเฉพาะเดือน ธ.ค. — ไม่ประมาณการเดือนที่ยังไม่เกิด'),
+          k2('YoY' + (mtd ? ' (ยอดต่อวัน)' : ''), yoyP ? pbChg((yoyC / yoyP - 1) * 100) : 'N/A', yoyP ? 'เทียบ ' + pbYmLabel(lym) + ' · ' + yoyL.length + ' สาขาที่มีข้อมูลปีก่อน' : 'ไม่มีข้อมูลเดือนเดียวกันปีก่อน', yoyP ? dcol(yoyC - yoyP) : ''),
+          k2('สาขาตามเป้า / เสี่ยง / ข้อมูลไม่ครบ', onT + ' / ' + risk + ' / ' + incomplete, 'เกณฑ์: ≥' + TH.on + '% ตามเป้า · <' + TH.monitor + '% เสี่ยง (ปรับได้ใน config/ptbi_thresholds.json)')
+        ];
+
+        /* ---------- B · จัดอันดับสาขา (แยกตามประเภทธุรกิจ) ---------- */
+        var SORTS = { g: ['ยอดขาย', function (x) { return x.r.c ? x.r.c.g : null; }], pace: [mtd ? 'Pace' : '% เป้า', function (x) { return x.pace; }], fa: ['ประมาณการ % เป้า', function (x) { return x.fa; }],
+          mom: ['MoM', function (x) { return x.mom; }], yoy: ['YoY', function (x) { return x.yoy; }], gd: ['ยอด/วัน', function (x) { return x.gd; }], bd: ['บิล/วัน', function (x) { return x.bd; }],
+          bpb: ['บาท/บิล', function (x) { return x.bpb; }], lpb: ['ลิตร/บิล', function (x) { return x.lpb; }], mp: ['สมาชิก %', function (x) { return x.mp; }] };
+        var sk = SORTS[st.pbSort] ? st.pbSort : 'pace', sf = SORTS[sk][1];
+        var ranked = rows.slice().sort(function (a, b) { var x = sf(a), y = sf(b); return (x == null) - (y == null) || (y - x) || a.r.b.code.localeCompare(b.r.b.code); });
+        var rankIn = {};
+        ['LPG', 'OIL'].forEach(function (t) { ranked.filter(function (x) { return x.r.b.type === t && sf(x) != null; }).forEach(function (x, i, a) { rankIn[x.r.b.code] = (i + 1) + '/' + a.length; }); });
+        var rank = ranked.map(function (x) {
+          var b = x.r.b, c = x.r.c, flag = !c ? (b.ok ? 'ไม่มียอดในเดือนนี้' : 'ดึงข้อมูลไม่สำเร็จ') : b.stale ? 'ข้อมูลล่าช้า ' + b.lag_days + ' วัน' : c.startPartial ? 'เริ่มมีข้อมูลกลางเดือน (' + c.n + ' วัน)' : c.gap ? 'มียอด ' + c.n + '/' + c.el + ' วัน' : !c.tg ? 'ไม่มีเป้า' : '';
+          return { code: b.sid, name: b.name, co: b.company, chip: chip(b.company), type: PB_TYPE[b.type] || '–', rank: rankIn[b.code] ? '#' + rankIn[b.code] + ' ใน' + (PB_TYPE[b.type] || '') : '–',
+            g: c ? S.mb(c.g) : '–', q: c && c.q != null ? S.fmt(c.q, 0) + ' ล.' : '–', pace: pbPct(x.pace), paceSt: NUM + 'font-weight: 600; color: ' + (x.pace == null ? 'var(--muted)' : x.pace >= TH.on ? UP : DOWN),
+            fa: c ? S.mb(c.fc) : '–', faP: x.fa != null ? pbPct(x.fa) + ' ของเป้า' : (c ? 'ไม่มีเป้า' : ''), mom: pbChg(x.mom), momSt: NUM + 'color: ' + (x.mom == null ? 'var(--muted)' : dcol(x.mom)), yoy: pbChg(x.yoy), yoySt: NUM + 'color: ' + (x.yoy == null ? 'var(--muted)' : dcol(x.yoy)),
+            gd: c ? S.fmt(x.gd, 0) : '–', qd: x.qd != null ? S.fmt(x.qd, 0) : '–', bd: c ? S.fmt(x.bd, 0) : '–', bpb: x.bpb != null ? S.fmt(x.bpb, 0) : '–', lpb: x.lpb != null ? S.fmt(x.lpb, 1) : '–', mp: pbPct(x.mp),
+            sev: PB_SEV_TH[x.sev], sevSt: pbSevSt(x.sev), flag: flag, url: b.report_url || '', hasUrl: !!b.report_url,
+            pick: function () { SS.pbBr = SS.pbBr === b.code ? '' : b.code; S.save(); S.fire(); } };
+        });
+        var sortBtns = Object.keys(SORTS).map(function (k) { return { label: SORTS[k][0], st: k === sk ? 'min-height: 32px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--brand); background: var(--brand); color: var(--card); font: inherit; font-size: 13px; cursor: pointer' : 'min-height: 32px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--line2); background: transparent; color: var(--muted); font: inherit; font-size: 13px; cursor: pointer', pick: function () { self.setState({ pbSort: k }); } }; });
+        var top = ranked.filter(function (x) { return x.pace != null && !x.r.b.stale; });
+        var best = top.slice(0, 3).map(function (x) { return x.r.b.sid + ' ' + x.r.b.name + ' (' + pbPct(x.pace) + ')'; }).join(' · ');
+
+        /* ---------- C · ยอดขาย เป้า และประมาณการ ---------- */
+        var dayMap = {}, prevMap = {};
+        live.forEach(function (r) { r.b.daily.forEach(function (d) { if (d[0] > r.b.complete) return; var k = d[0].slice(0, 7), dd = +d[0].slice(8, 10); if (k === ym) dayMap[dd] = (dayMap[dd] || 0) + (d[1] || 0); if (k === pym) prevMap[dd] = (prevMap[dd] || 0) + (d[1] || 0); }); });
+        var hasDaily = Object.keys(dayMap).length > 0;
+        var dmax = Math.max.apply(null, [1].concat(Object.keys(dayMap).map(function (k) { return dayMap[k]; }), Object.keys(prevMap).map(function (k) { return prevMap[k]; })));
+        var dayBars = [];
+        for (var i = 1; i <= dim; i++) dayBars.push({ d: i, h: dayMap[i] != null ? 'height: ' + (dayMap[i] / dmax * 100 * p).toFixed(1) + '%; background: var(--brand); border-radius: 3px 3px 0 0' : 'height: 0', tip: i + ' ' + pbYmLabel(ym) + ': ' + (dayMap[i] != null ? S.fmt(dayMap[i], 0) + ' บาท' : 'ยังไม่มีข้อมูล') + (prevMap[i] != null ? ' · เดือนก่อน ' + S.fmt(prevMap[i], 0) : ''), lab: i === 1 || i % 5 === 0 ? String(i) : '' });
+        var prevPts = Object.keys(prevMap).map(Number).filter(function (d) { return d <= dim; }).sort(function (a, b) { return a - b; }).map(function (d) { return ((d - 0.5) / dim * 300).toFixed(1) + ',' + (120 - prevMap[d] / dmax * 120).toFixed(1); }).join(' ');
+        /* สะสม: ยอดจริง vs เป้า (เส้นตรง) vs ประมาณการ */
+        var cum = 0, cumPts = [], cmax = Math.max(T || 0, mtd ? FCall : G, 1);
+        for (i = 1; i <= dim; i++) { if (dayMap[i] == null) break; cum += dayMap[i]; cumPts.push((i / dim * 300).toFixed(1) + ',' + (120 - cum / cmax * 120).toFixed(1)); }
+        var tgtPts = T ? '0,120 300,' + (120 - T / cmax * 120).toFixed(1) : '';
+        var fcPts = mtd && cumPts.length ? cumPts[cumPts.length - 1] + ' 300,' + (120 - FCall / cmax * 120).toFixed(1) : '';
+        var remain = dim - el, need = T && mtd && remain > 0 ? (T - gT) / remain : null, cur = tgt.length ? pbSum(tgt.map(function (r) { return { v: r.c.g / r.c.el }; }), 'v') : null;
+        var gapTxt = T ? (mtd ? 'ขาดอีก ' + S.mb(Math.max(T - gT, 0)) + ' ใน ' + remain + ' วัน → ต้องขายเฉลี่ย ' + S.mb(need) + '/วัน (ปัจจุบัน ' + S.mb(cur) + '/วัน · ' + (cur >= need ? 'พอ' : 'ต้องเพิ่ม ' + pbChg((need / cur - 1) * 100)) + ')' : (gT >= T ? 'เกินเป้า ' + S.mb(gT - T) : 'ต่ำกว่าเป้า ' + S.mb(T - gT))) + ' · คำนวณเฉพาะ ' + tgt.length + ' สาขาที่มีเป้า' : 'ไม่มีเป้าในสาขาที่เลือก';
+        /* รายเดือน 13 เดือน */
+        var mlist = months.filter(function (m) { return m <= ym; }).slice(-13);
+        var mvals = mlist.map(function (m) { var v = 0, n = 0, t = 0; live.forEach(function (r) { var x = pbMonth(r.b, m); if (x) { v += x.g; n++; if (x.tg) t += x.tg; } }); return { m: m, v: v, n: n, t: t }; });
+        var mmax = Math.max.apply(null, [1].concat(mvals.map(function (x) { return Math.max(x.v, x.t); })));
+        var monthly = mvals.map(function (x) { return { lab: pbYmLabel(x.m) + (x.m === ym && mtd ? ' MTD' : ''), h: 'height: ' + (x.v / mmax * 100 * p).toFixed(1) + '%; background: ' + (x.m === ym ? 'var(--brand)' : '#C49A76') + '; border-radius: 3px 3px 0 0', tip: pbYmLabel(x.m) + ': ' + S.mb(x.v) + ' · ' + x.n + ' สาขา' + (x.t ? ' · เป้า ' + S.mb(x.t) : '') + (x.m === ym && mtd ? ' (MTD)' : ''), n: x.n + ' สาขา', tick: x.t ? 'bottom: ' + (x.t / mmax * 100).toFixed(1) + '%' : 'display: none' }; });
+        /* สินค้า และราคา × ปริมาณ */
+        var pm = {};
+        live.forEach(function (r) { (r.b.products || []).forEach(function (x) { if (x[0] !== ym && x[0] !== pym) return; var k = x[2] + '|' + x[4]; var o = pm[k] = pm[k] || { name: x[2], unit: x[4], type: x[3], g: 0, q: 0, g0: 0, q0: 0, n: new Set() }; if (x[0] === ym) { o.g += x[5] || 0; o.q += x[6] || 0; o.n.add(r.b.code); } else { o.g0 += x[5] || 0; o.q0 += x[6] || 0; } }); });
+        var hasProd = Object.keys(pm).some(function (k) { return pm[k].g; });
+        var prodG = Object.keys(pm).reduce(function (a, k) { return a + pm[k].g; }, 0);
+        var prods = Object.keys(pm).map(function (k) { return pm[k]; }).filter(function (o) { return o.g; }).sort(function (a, b) { return b.g - a.g; }).map(function (o) {
+          var pr = o.type === 'O' && o.q ? o.g / o.q : null, pr0 = o.type === 'O' && o.q0 ? o.g0 / o.q0 : null;
+          return { name: o.name, share: pbPct(o.g / prodG * 100), g: S.mb(o.g), q: o.type === 'O' ? S.fmt(o.q, 0) + ' ' + (o.unit === 'L' ? 'ล.' : o.unit) : '–', price: pr ? S.fmt(pr, 2) : '–',
+            dp: pr && pr0 ? pbChg((pr / pr0 - 1) * 100) : 'N/A', dq: o.type === 'O' && o.q0 && mtd ? 'ดูหัวข้อปัจจัย' : o.type === 'O' && o.q0 ? pbChg((o.q / o.q0 - 1) * 100) : 'N/A', n: o.n.size + ' สาขา' };
+        });
+        /* วันในสัปดาห์ (ข้อมูลรายวันที่มี) และชั่วโมงขายดี */
+        var dw = [0, 0, 0, 0, 0, 0, 0], dn = [0, 0, 0, 0, 0, 0, 0], dset = {};
+        live.forEach(function (r) { r.b.daily.forEach(function (d) { if (d[0] > r.b.complete || d[1] == null) return; dset[d[0]] = (dset[d[0]] || 0) + d[1]; }); });
+        Object.keys(dset).forEach(function (k) { var w = new Date(k + 'T00:00:00Z').getUTCDay(); dw[w] += dset[k]; dn[w]++; });
+        var dwAvg = dw.map(function (v, i) { return dn[i] ? v / dn[i] : null; }), dwMax = Math.max.apply(null, dwAvg.filter(function (v) { return v != null; }).concat([1])), dwAll = dwAvg.filter(function (v) { return v != null; });
+        var dwMean = dwAll.length ? dwAll.reduce(function (a, b) { return a + b; }, 0) / dwAll.length : null;
+        var dkeys = Object.keys(dset).sort();
+        var dow = [1, 2, 3, 4, 5, 6, 0].map(function (w) { return { lab: PB_DOW[w], h: dwAvg[w] != null ? 'height: ' + (dwAvg[w] / dwMax * 100 * p).toFixed(1) + '%; background: ' + (dwAvg[w] >= dwMean ? 'var(--brand)' : '#C49A76') + '; border-radius: 3px 3px 0 0' : 'height: 0', v: dwAvg[w] != null ? S.mb(dwAvg[w]) : '–', idx: dwAvg[w] != null && dwMean ? pbChg((dwAvg[w] / dwMean - 1) * 100) : '', n: dn[w] + ' วัน' }; });
+        var hm = {}; live.forEach(function (r) { (r.b.hours || []).forEach(function (h) { hm[h[0]] = hm[h[0]] || { g: 0, b: 0 }; hm[h[0]].g += h[1] || 0; hm[h[0]].b += h[2] || 0; }); });
+        var hTot = Object.keys(hm).reduce(function (a, k) { return a + hm[k].g; }, 0), hMax = Math.max.apply(null, [1].concat(Object.keys(hm).map(function (k) { return hm[k].g; })));
+        var hours = []; for (i = 0; i < 24; i++) hours.push({ h: hm[i] ? 'height: ' + (hm[i].g / hMax * 100 * p).toFixed(1) + '%; background: #3E4A7C; border-radius: 2px 2px 0 0' : 'height: 0', lab: i % 3 === 0 ? String(i) : '', tip: i + ':00–' + i + ':59 · ' + (hm[i] ? S.mb(hm[i].g) + ' · ' + S.fmt(hm[i].b, 0) + ' บิล · ' + pbPct(hm[i].g / hTot * 100) : 'ไม่มียอด') });
+        var peak = Object.keys(hm).sort(function (a, b) { return hm[b].g - hm[a].g; }).slice(0, 3).map(function (h) { return h + ':00 (' + pbPct(hm[h].g / hTot * 100) + ')'; }).join(' · ');
+        /* ปัจจัยการเปลี่ยนแปลงยอดขาย (ช่วงวันเดียวกัน): จำนวนบิล × ลิตรต่อบิล × ราคาต่อลิตร แยกตามประเภทธุรกิจ */
+        var drivers = [];
+        ['LPG', 'OIL'].forEach(function (t) {
+          var L = momL.filter(function (r) { return r.b.type === t && r.c.q && r.pm.q; }); if (!L.length) return;
+          var c1 = { g: pbSum(L.map(function (r) { return r.c; }), 'g'), q: pbSum(L.map(function (r) { return r.c; }), 'q'), b: pbSum(L.map(function (r) { return r.c; }), 'b') };
+          var c0 = { g: pbSum(L.map(function (r) { return r.pm; }), 'g'), q: pbSum(L.map(function (r) { return r.pm; }), 'q'), b: pbSum(L.map(function (r) { return r.pm; }), 'b') };
+          var qb0 = c0.q / c0.b, qb1 = c1.q / c1.b, p0 = c0.g / c0.q, p1 = c1.g / c1.q;
+          var eB = (c1.b - c0.b) * qb0 * p0, eQ = c1.b * (qb1 - qb0) * p0, eP = c1.q * (p1 - p0);
+          var fx = function (v) { return (v >= 0 ? '+' : '−') + S.mb(Math.abs(v)); };
+          drivers.push({ type: PB_TYPE[t] + ' · ' + L.length + ' สาขา', total: fx(c1.g - c0.g) + ' (' + pbChg((c1.g / c0.g - 1) * 100) + ')',
+            items: [{ k: 'จำนวนบิล', v: fx(eB), d: S.fmt(c0.b, 0) + ' → ' + S.fmt(c1.b, 0) + ' บิล', st: NUM + 'font-weight: 600; color: ' + dcol(eB) },
+              { k: 'ลิตรต่อบิล', v: fx(eQ), d: S.fmt(qb0, 2) + ' → ' + S.fmt(qb1, 2) + ' ล./บิล', st: NUM + 'font-weight: 600; color: ' + dcol(eQ) },
+              { k: 'ราคาเฉลี่ยต่อลิตร', v: fx(eP), d: S.fmt(p0, 2) + ' → ' + S.fmt(p1, 2) + ' บาท/ล.', st: NUM + 'font-weight: 600; color: ' + dcol(eP) }] });
+        });
+        var drvNote = momP ? 'เทียบ ' + (mtd ? 'วันที่ 1–' + el + ' ' : '') + pbYmLabel(ym) + ' กับ ' + (mtd ? 'วันที่ 1–' + el + ' ' : '') + pbYmLabel(pym) + ' · ผลรวมสามปัจจัย = ส่วนต่างยอดขายพอดี · ราคา = ยอดก่อนส่วนลด ÷ ปริมาณ (รวมผลของ Product Mix) · เป็นการแยกส่วนทางคณิตศาสตร์ ไม่ใช่การพิสูจน์สาเหตุ' : 'ไม่มีช่วงเปรียบเทียบที่ใช้ได้';
+
+        /* ---------- D · ลูกค้าและสมาชิก (ข้อมูลระดับสรุปเท่านั้น) ---------- */
+        var MT = pbSum(C, 'mt'), mtNull = live.reduce(function (a, r) { return a + (r.c.mtNull || 0); }, 0);
+        var mem = live.slice().sort(function (a, b) { return (b.c.mt || 0) / (b.c.b || 1) - (a.c.mt || 0) / (a.c.b || 1); }).map(function (r) {
+          var c = r.c, pmm = r.pm && r.pm.b ? r.pm.mt / r.pm.b * 100 : null, cur2 = c.b ? (c.mt || 0) / c.b * 100 : null;
+          return { name: r.b.sid + ' · ' + r.b.name, b: S.fmt(c.b, 0), mt: c.mt != null ? S.fmt(c.mt, 0) : '–', non: c.mt != null ? S.fmt(c.b - c.mt, 0) : '–', pen: pbPct(cur2), dpen: pmm != null && cur2 != null ? (cur2 - pmm >= 0 ? '+' : '−') + S.fmt(Math.abs(cur2 - pmm), 1) + ' จุด' : 'N/A',
+            dSt: NUM + 'color: ' + (pmm != null && cur2 != null ? dcol(cur2 - pmm) : 'var(--muted)'), cards: c.mc != null ? S.fmt(c.mc, 0) + (c.mcPartial ? '*' : '') : '–', freq: c.mc ? S.fmt(c.mt / c.mc, 2) : '–' };
+        });
+        var memK = [
+          { label: 'รายการสมาชิก (TC_MEMBER)', value: S.fmt(MT, 0), note: 'ใช้บัตรสมาชิกสะสมแต้ม (Point_Status = I00) · ' + period },
+          { label: 'สัดส่วนรายการสมาชิก', value: pbPct(pbDiv(MT, Bl) * 100), note: 'Σรายการสมาชิก ÷ Σบิล (ถ่วงน้ำหนัก ไม่เฉลี่ย % ข้ามสาขา)' },
+          { label: 'รายการไม่ใช่สมาชิก', value: MT != null ? S.fmt(Bl - MT, 0) : 'N/A', note: 'บิล − รายการสมาชิก · รวมลูกค้าองค์กร (ยังไม่ได้แยก Enterprise)' },
+          { label: 'บัตร Active', value: SS.pbBr && live[0] && live[0].c.mc != null ? S.fmt(live[0].c.mc, 0) : 'รายสาขา', note: SS.pbBr ? 'บัตรไม่ซ้ำในสาขานี้' : 'นับไม่ซ้ำภายในสาขา — ไม่รวมข้ามสาขาเพราะลูกค้าคนเดียวใช้ได้หลายสาขา (ดูตาราง)' }
+        ];
+        /* แนวโน้มสมาชิกรายเดือน (รายการสมาชิกรวมได้ · บัตรรวมได้เฉพาะเมื่อเลือกสาขาเดียว) */
+        var mtr = mlist.map(function (m) { var t = 0, bb = 0, cc = null; live.forEach(function (r) { var x = pbMonth(r.b, m); if (x && x.mt != null) { t += x.mt; bb += x.b; if (SS.pbBr) cc = x.mc; } }); return { m: m, t: t, pen: bb ? t / bb * 100 : null, cc: cc }; });
+        var penMax = Math.max.apply(null, [1].concat(mtr.map(function (x) { return x.pen || 0; })));
+        var memTrend = mtr.map(function (x) { return { lab: pbYmLabel(x.m), h: x.pen != null ? 'height: ' + (x.pen / penMax * 100 * p).toFixed(1) + '%; background: #6DC24D; border-radius: 3px 3px 0 0' : 'height: 0', tip: pbYmLabel(x.m) + ': สมาชิก ' + pbPct(x.pen) + ' ของบิล · ' + S.fmt(x.t, 0) + ' รายการ' + (x.cc != null ? ' · บัตร Active ' + S.fmt(x.cc, 0) : ''), v: pbPct(x.pen, 0) }; });
+
+        /* ---------- E · LPG supply / margin (ประมาณการจากค่าพารามิเตอร์ใน Power BI) และน้ำมัน ---------- */
+        var lpg = live.filter(function (r) { return r.b.type === 'LPG' && r.b.lpg; }).map(function (r) {
+          var c = r.c, L = r.b.lpg, kgD = c.q / c.el / L.litre_per_kg, kgF = c.mtd ? kgD * c.dim : c.q / L.litre_per_kg, price = c.q ? c.g / c.q : null, costL = L.cost_per_kg_vat / L.litre_per_kg;
+          var mg = price != null ? (price - costL) / 1.07 : null, gap = L.vendor_min_kg != null ? kgF - L.vendor_min_kg : null;
+          return { r: r, name: r.b.sid + ' · ' + r.b.name, ld: S.fmt(c.q / c.el, 0), kg: S.fmt(kgF, 0), price: price != null ? S.fmt(price, 2) : '–', cost: S.fmt(costL, 2), mg: mg != null ? S.fmt(mg, 2) : '–', mgp: mg != null ? pbPct(mg / (price / 1.07) * 100) : '–',
+            vm: L.vendor_min_kg != null ? S.fmt(L.vendor_min_kg, 0) : '–', gap: gap != null ? (gap >= 0 ? '+' : '−') + S.fmt(Math.abs(gap), 0) : '–', gapV: gap,
+            st: gap == null ? 'ไม่มีขั้นต่ำ' : gap >= 0 ? 'ถึงขั้นต่ำ' : 'เสี่ยงไม่ถึงขั้นต่ำ', stSt: gap == null ? PILL_NA : gap >= 0 ? PILL_OK : PILL_BAD };
+        }).sort(function (a, b) { return (a.gapV == null) - (b.gapV == null) || a.gapV - b.gapV; });
+        var lpgNote = 'ปริมาณขายเป็นลิตรตามระบบ POS · กิโลกรัม = ลิตร ÷ ค่าแปลงของแต่ละสาขา · ต้นทุนต่อ กก. และค่าแปลงเป็นค่าพารามิเตอร์ (What-if) ใน Semantic Model ไม่ใช่ราคาซื้อจริง · '
+          + 'ความเสี่ยงขั้นต่ำประเมินจากยอดขาย ไม่ใช่ยอดซื้อจริง จึงใช้ยืนยันสิทธิ์ Rebate ไม่ได้ · ' + (mtd ? 'ประมาณการทั้งเดือน = ค่าเฉลี่ยต่อวัน × ' + dim + ' วัน' : 'เดือนจบแล้ว = ปริมาณจริง');
+        var oil = prods.length && live.some(function (r) { return r.b.type === 'OIL'; }) ? prods.filter(function (x) { return !/LPG/i.test(x.name) && x.price !== '–'; }) : [];
+
+        /* ---------- F · ความเสี่ยงและข้อยกเว้น ---------- */
+        var risks = [];
+        var addR = function (sev, br, issue, kpi, link) { risks.push({ sev: sev, sevTh: PB_SEV_TH[sev], sevSt: pbSevSt(sev), br: br, issue: issue, kpi: kpi, url: link || '', hasUrl: !!link }); };
+        var medDisc = (function () { var a = live.map(function (r) { return r.c.d / r.c.g * 100; }).sort(function (x, y) { return x - y; }); return a.length ? a[Math.floor(a.length / 2)] : null; })();
+        rows.forEach(function (x) {
+          var b = x.r.b, c = x.r.c, nm = b.sid + ' · ' + b.name, u = b.report_url;
+          if (!b.ok) { addR('Data Unavailable', nm, 'ดึงข้อมูลจาก Semantic Model ไม่สำเร็จ', b.err || '', u); return; }
+          if (b.stale) addR('Data Unavailable', nm, 'ข้อมูลล่าช้า (Stale)', 'ข้อมูลครบวันถึง ' + pbDate(b.complete) + ' · ช้ากว่ากลุ่ม ' + b.lag_days + ' วัน', u);
+          if (!c) return;
+          if (x.pace != null && x.sev !== 'Normal') addR(x.sev, nm, mtd ? 'ยอดขายต่ำกว่าเป้าสะสม และประมาณการไม่ถึงเป้า' : 'ยอดขายต่ำกว่าเป้า', (mtd ? 'Pace ' : '% เป้า ') + pbPct(x.pace) + ' · ขาด ' + S.mb((mtd ? c.ttd : c.tg) - c.g) + (mtd ? ' · ประมาณการสิ้นเดือน ' + S.mb(c.fc) + ' จากเป้า ' + S.mb(c.tg) : ''), u);
+          if (x.r.pm && x.r.pm.q && c.q != null) { var dv = (c.q / x.r.pm.q - 1) * 100; if (dv <= TH.vol_drop) addR('Warning', nm, 'ปริมาณขายลดลงผิดปกติ', 'ปริมาณ ' + pbChg(dv) + ' เทียบช่วงเดียวกันเดือนก่อน', u); }
+          if (x.r.pm && x.r.pm.b) { var dt = (c.b / x.r.pm.b - 1) * 100; if (dt <= TH.tx_drop) addR('Monitor', nm, 'จำนวนบิลลดลง', 'บิล ' + pbChg(dt) + ' เทียบช่วงเดียวกันเดือนก่อน', u); }
+          if (x.r.pm && x.r.pm.mt && c.mt != null) { var dm = (c.mt / x.r.pm.mt - 1) * 100; if (dm <= TH.mem_drop) addR('Monitor', nm, 'รายการสมาชิกลดลง', 'รายการสมาชิก ' + pbChg(dm) + ' (ใช้แทนฐานสมาชิก Active ที่รวมข้ามช่วงไม่ได้)', u); }
+          if (medDisc && c.g && c.d / c.g * 100 > medDisc * TH.disc_x && c.d / c.g * 100 > 0.5) addR('Monitor', nm, 'อัตราส่วนลดสูงผิดปกติ', 'ส่วนลด ' + pbPct(c.d / c.g * 100, 2) + ' ของยอด · ค่ากลางกลุ่ม ' + pbPct(medDisc, 2), u);
+          if (c.gap) addR('Data Unavailable', nm, 'มีวันที่ไม่มียอดขาย', 'มียอด ' + c.n + ' จาก ' + c.el + ' วัน — ตรวจ POS/การนำเข้า', u);
+          if (c.mtNull) addR('Data Unavailable', nm, 'ข้อมูลสมาชิกว่างบางวัน', c.mtNull + ' วันไม่มีรายการสมาชิกเลยแม้มีบิล — อาจเป็นการส่งข้อมูล CRM ไม่ครบ (สมมติฐาน)', u);
+          if (!c.tg) addR('Data Unavailable', nm, 'ไม่มีเป้ายอดขายในเดือนนี้', 'ไม่รวมในการคำนวณ % เป้าของกลุ่ม', u);
+          var hist = b.monthly.filter(function (m) { return m[1] != null && m[9] && m[0] <= ym; }).slice(-3);
+          if (hist.length === 3 && hist.every(function (m) { return m[1] / m[9] < 0.6; })) addR('Monitor', nm, 'ตรวจนิยามเป้า (KPI Calculation)', '3 เดือนล่าสุดทำได้ต่ำกว่า 60% ของเป้าทุกเดือน — เป้าอาจตั้งต่างนิยามกับยอดขาย', u);
+        });
+        lpg.forEach(function (l) { if (l.gapV != null && l.gapV < 0) addR('Warning', l.name, 'เสี่ยงไม่ถึงขั้นต่ำที่ผู้ขายแก๊สกำหนด (Rebate)', 'ประมาณการ ' + l.kg + ' กก. · ขั้นต่ำ ' + l.vm + ' กก. · ขาด ' + l.gap.replace('−', '') + ' กก. (ประมาณการจากยอดขาย)', l.r.b.report_url); });
+        ['สต๊อกของแถมติดลบ (Free_OnHand_Now)', 'ส่วนต่างมิเตอร์กับยอดขาย (Meter_Gap_Litre)', 'กระทบยอดการชำระเงิน (Payment Reconciliation)'].forEach(function (k) { addR('Data Unavailable', 'ทุกสาขา', k, 'มีใน Power BI แต่ยังไม่ได้ดึงเข้า Dashboard (Phase 2) — เปิดรายงานต้นฉบับของสาขาเพื่อตรวจ', ''); });
+        var SO = { Critical: 0, Warning: 1, Monitor: 2, 'Data Unavailable': 3, Normal: 4 };
+        risks.sort(function (a, b) { return SO[a.sev] - SO[b.sev] || a.br.localeCompare(b.br); });
+        var rCount = ['Critical', 'Warning', 'Monitor', 'Data Unavailable'].map(function (k) { return { label: PB_SEV_TH[k], n: risks.filter(function (r) { return r.sev === k; }).length, st: pbSevSt(k) }; });
+
+        /* ---------- G · Insight สำหรับผู้บริหาร (ทุกข้อมีตัวเลขรองรับ · สาเหตุเป็นสมมติฐาน) ---------- */
+        var ins = [];
+        var addI = function (cat, sev, o) { ins.push(Object.assign({ cat: cat, sev: PB_SEV_TH[sev] || sev, sevSt: pbSevSt(sev) }, o)); };
+        var tops = rows.filter(function (x) { return x.pace != null && !x.r.b.stale && x.r.c; });
+        ['LPG', 'OIL'].forEach(function (t) {
+          var a = tops.filter(function (x) { return x.r.b.type === t; }).sort(function (x, y) { return y.pace - x.pace; });
+          if (a.length && a[0].pace >= TH.on) { var x = a[0]; addI('ผลงานเด่น', 'Normal', { co: x.r.b.company, br: x.r.b.sid + ' · ' + x.r.b.name, issue: 'นำกลุ่ม ' + PB_TYPE[t] + ' ด้าน' + (mtd ? 'ความเร็วเทียบเป้า' : 'การทำได้ตามเป้า'), kpi: (mtd ? 'Pace ' : '% เป้า ') + pbPct(x.pace) + ' · MoM ' + pbChg(x.mom), period: period,
+            impact: 'เกินเป้า' + (mtd ? 'สะสม ' : ' ') + S.mb(x.r.c.g - (mtd ? x.r.c.ttd : x.r.c.tg)), driver: 'ใช้เป็นต้นแบบเทียบวิธีขาย/โปรโมชันกับสาขาประเภทเดียวกัน (สมมติฐาน — ต้องตรวจกับ AM)', action: 'ถอดบทเรียนสาขาต้นแบบ', role: 'AM / Strategy', url: x.r.b.report_url || '' }); }
+          var w = a.filter(function (x) { return x.pace < TH.warning; }).sort(function (x, y) { return ((mtd ? y.r.c.ttd : y.r.c.tg) - y.r.c.g) - ((mtd ? x.r.c.ttd : x.r.c.tg) - x.r.c.g); })[0];
+          if (w) addI('ประเด็นที่ต้องติดตาม', w.pace < TH.warning ? 'Critical' : 'Warning', { co: w.r.b.company, br: w.r.b.sid + ' · ' + w.r.b.name, issue: 'ยอดขายต่ำกว่าเป้ามากที่สุดใน' + PB_TYPE[t], kpi: (mtd ? 'Pace ' : '% เป้า ') + pbPct(w.pace) + ' · MoM ' + pbChg(w.mom) + ' · บิล/วัน ' + S.fmt(w.bd, 0), period: period,
+            impact: 'ขาดเป้า' + (mtd ? 'สะสม ' : ' ') + S.mb((mtd ? w.r.c.ttd : w.r.c.tg) - w.r.c.g) + (mtd ? ' · ประมาณการสิ้นเดือน ' + pbPct(w.fa) + ' ของเป้า' : ''),
+            driver: w.mom != null && w.mom < 0 ? 'ยอดลดลงจากเดือนก่อน — ดูหัวข้อปัจจัย (บิล / ลิตรต่อบิล / ราคา) เพื่อแยกว่ามาจากจำนวนลูกค้าหรือราคา (สมมติฐาน)' : 'ยอดไม่ได้ลดจากเดือนก่อน — เป้าอาจตั้งสูงกว่าศักยภาพหรือต่างนิยาม ควรทบทวนเป้า (สมมติฐาน)',
+            action: 'ทบทวนแผนขายและเป้ากับผู้จัดการสาขา', role: 'OM / AM / Branch Manager', url: w.r.b.report_url || '' });
+        });
+        var lpgRisk = lpg.filter(function (l) { return l.gapV != null && l.gapV < 0; });
+        if (lpgRisk.length) addI('ประเด็นที่ต้องติดตาม', 'Warning', { co: 'STG', br: lpgRisk.map(function (l) { return l.r.b.sid; }).join(', '), issue: 'ปริมาณ LPG ประมาณการต่ำกว่าขั้นต่ำที่ผู้ขายแก๊สกำหนด', kpi: lpgRisk.length + ' สาขา · ขาดรวม ' + S.fmt(-lpgRisk.reduce(function (a, l) { return a + l.gapV; }, 0), 0) + ' กก.', period: period,
+          impact: 'อาจไม่ได้สิทธิ์ Rebate ของเดือน — ต้องยืนยันด้วยยอดซื้อจริง', driver: 'ประมาณการจากยอดขาย × ค่าแปลงหน่วย ไม่ใช่ยอดสั่งซื้อ (สมมติฐาน)', action: 'ตรวจยอดสั่งซื้อจริงเทียบขั้นต่ำ และวางแผนสั่งเติมก่อนสิ้นเดือน', role: 'Strategy / Finance / OM', url: '' });
+        var lowMem = live.filter(function (r) { return r.c.b > 100 && r.c.mt != null; }).map(function (r) { return { r: r, v: r.c.mt / r.c.b * 100 }; }).sort(function (a, b) { return a.v - b.v; });
+        if (lowMem.length > 2 && MT) { var lm = lowMem[0]; addI('โอกาสทางธุรกิจ', 'Monitor', { co: lm.r.b.company, br: lm.r.b.sid + ' · ' + lm.r.b.name, issue: 'สัดส่วนรายการสมาชิกต่ำที่สุดในขอบเขตที่เลือก', kpi: pbPct(lm.v) + ' เทียบกลุ่ม ' + pbPct(MT / Bl * 100), period: period,
+          impact: 'หากเพิ่มสัดส่วนให้เท่าค่ากลุ่ม = รายการสมาชิกเพิ่มราว ' + S.fmt(Math.max(MT / Bl * lm.r.c.b - lm.r.c.mt, 0), 0) + ' รายการ', driver: 'อาจเกี่ยวกับการชวนสมัคร/สแกนบัตรที่หน้าลาน หรือฐานลูกค้าขาจร (สมมติฐาน)', action: 'ทบทวนขั้นตอนชวนสมัครและสแกนบัตรที่หน้าลาน', role: 'Strategy / Branch Manager', url: lm.r.b.report_url || '' }); }
+        if (momP && drivers.length) { var dd = drivers.map(function (d) { var it = d.items.slice().sort(function (a, b) { return Math.abs(parseFloat(b.v.replace(/[^\d.]/g, ''))) - Math.abs(parseFloat(a.v.replace(/[^\d.]/g, ''))); })[0]; return d.type + ': ' + it.k + ' ' + it.v; }).join(' · ');
+          addI('ข้อเสนอแนะ', momC >= momP ? 'Normal' : 'Monitor', { co: SS.pbCo || 'STG + STP', br: SS.pbBr ? (live[0] || {}).b.sid : 'ทุกสาขาในตัวกรอง', issue: 'ยอดขาย' + (momC >= momP ? 'เพิ่มขึ้น' : 'ลดลง') + 'จากเดือนก่อน (ช่วงวันเดียวกัน)', kpi: pbChg((momC / momP - 1) * 100) + ' · ' + S.mb(momC - momP), period: period, impact: 'ปัจจัยที่มีผลมากที่สุด — ' + dd,
+            driver: 'แยกส่วนทางคณิตศาสตร์ ไม่ใช่สาเหตุ — ราคาเปลี่ยนตามราคาประกาศของผู้ค้าน้ำมันเป็นปัจจัยภายนอก', action: momC >= momP ? 'รักษาจำนวนลูกค้าที่เพิ่มขึ้น และติดตามว่ามาจากราคาหรือจำนวนบิล' : 'มุ่งที่จำนวนบิลและลิตรต่อบิลซึ่งสาขาควบคุมได้มากกว่าราคา', role: 'Strategy / OM', url: '' }); }
+
+        /* ---------- สถานะข้อมูล ---------- */
+        var stale = all.filter(function (b) { return b.ok && b.stale; }).length, partial = all.filter(function (b) { return b.partial_day; }).length;
+        var status = all.filter(function (b) { return (!SS.pbCo || b.company === SS.pbCo) && (!SS.pbType || b.type === SS.pbType); }).map(function (b) {
+          return { code: b.sid, name: b.name, type: PB_TYPE[b.type] || '–', complete: b.ok ? pbDate(b.complete) : '–', refreshed: b.refreshed ? b.refreshed.replace(/^(\d{4})-(\d\d)-(\d\d)/, function (m, y, mo, d) { return +d + '/' + +mo + '/' + (+y + 543); }) + ' น.' : '–',
+            st: !b.ok ? 'ดึงไม่สำเร็จ' : b.stale ? 'ล่าช้า ' + b.lag_days + ' วัน' : 'ล่าสุด', stSt: !b.ok ? PILL_BAD : b.stale ? PILL_WAIT : PILL_OK, note: b.ok ? (b.partial_day ? 'Refresh ระหว่างวัน ' + pbDate(b.partial_day) + ' (ไม่นับวันนั้น)' : '') : (b.err || ''), url: b.report_url || '', hasUrl: !!b.report_url };
+        });
+        var ex = M.extracted_at ? new Date(M.extracted_at) : null;
+        var exTxt = ex ? S.thDate(S.dayOf(M.extracted_at.slice(0, 10))) + ' ' + ex.toLocaleTimeString('en-GB', { timeZone: 'Asia/Bangkok', hour: '2-digit', minute: '2-digit' }) + ' น.' : '–';
+        var sKpis = [
+          { label: 'แหล่งข้อมูล', value: 'Power BI', note: (M.workspace || '') + ' · POS หน้าสถานี · อ่านอย่างเดียว' },
+          { label: 'วันที่ข้อมูลครบวันล่าสุด', value: pbDate(M.asof), note: partial ? partial + ' สาขา refresh ระหว่างวันถัดไป — ตัดวันนั้นออก' : 'ทุกสาขา' },
+          { label: 'ดึงข้อมูลล่าสุด (Claude · Fabric IQ)', value: exTxt, note: 'Power BI refresh ' + (M.refreshed_min || '–').slice(11) + '–' + (M.refreshed_max || '–').slice(11) + ' น. (' + pbDate((M.refreshed_max || '').slice(0, 10)) + ')' },
+          { label: 'Semantic Model ที่ดึงสำเร็จ', value: M.models_ok + '/' + M.models_total, note: (M.models_fail ? 'ไม่สำเร็จ ' + M.models_fail + ' · ' : '') + (stale ? 'ล่าช้า ' + stale + ' สาขา' : 'ไม่มีสาขาล่าช้า') + ' · ไม่นับ ' + (M.excluded || []).join(', ') }
+        ];
+        var csvRank = function () { S.csv('STAR_PT_BI_จัดอันดับสาขา_' + ym + '.csv', ['สาขา', 'ชื่อ', 'บริษัท', 'ประเภท', 'ช่วงข้อมูล', 'ยอดก่อนส่วนลด', 'ส่วนลด', 'ยอดหลังส่วนลด', 'VAT', 'ปริมาณ (ลิตร)', 'บิล', 'รายการสมาชิก', 'บัตร Active (ในสาขา)', 'เป้าเดือน', 'เป้าสะสม', 'Pace/% เป้า', 'Forecast', 'MoM %', 'YoY %', 'สถานะ', 'หมายเหตุ'],
+          ranked.map(function (x, i) { var b = x.r.b, c = x.r.c || {}; return [b.sid, b.name, b.company, PB_TYPE[b.type] || '', c.ym ? (c.mtd ? '1-' + c.el + ' ' : '') + c.ym : '', c.g, c.d, c.g != null ? c.g - c.d : '', c.v != null ? +c.v.toFixed(2) : '', c.q, c.b, c.mt, c.mc, c.tg, c.ttd != null ? +c.ttd.toFixed(2) : '', x.pace != null ? +x.pace.toFixed(2) : '', c.fc != null ? +c.fc.toFixed(2) : '', x.mom != null ? +x.mom.toFixed(2) : '', x.yoy != null ? +x.yoy.toFixed(2) : '', PB_SEV_TH[x.sev], rank[i].flag]; })); };
+        var csvRisk = function () { S.csv('STAR_PT_BI_ความเสี่ยง_' + ym + '.csv', ['ระดับ', 'สาขา', 'ประเด็น', 'ตัวชี้วัด'], risks.map(function (r) { return [r.sevTh, r.br, r.issue, r.kpi]; })); };
+        var na = [
+          { k: 'บัตรใหม่ / กลับมา / รักษาไว้ · Retention', why: 'ต้องใช้ประวัติรายบัตร — ไม่ดึงเลขบัตรสมาชิกเข้า Dashboard (ข้อมูลส่วนบุคคล) · Phase 2: ให้ Power BI คำนวณเป็นยอดรวมรายเดือนแล้วดึงเฉพาะตัวเลข' },
+          { k: 'ลูกค้าองค์กร (Enterprise / Fleet)', why: 'มีตาราง Enterprise_Solution_Bill ใน Semantic Model แต่ยังไม่ได้ดึงใน Phase 1' },
+          { k: 'กำไรน้ำมันต่อลิตร · Reorder Point · Stock Coverage', why: 'มี Measure ใน Power BI (Oil_Margin_PerLitre, Oil_ROP_Litre, Oil_Cover_Days) แต่ขึ้นกับพารามิเตอร์ต้นทุน/ถัง ต้องยืนยันนิยามกับเจ้าของรายงานก่อนดึง' },
+          { k: 'ยอดซื้อ LPG จริง', why: 'Semantic Model มีเฉพาะยอดขายและขั้นต่ำของผู้ขาย — สิทธิ์ Rebate ต้องยืนยันจากยอดซื้อ (TRCloud/ใบส่งของ)' },
+          { k: 'Area / Region', why: 'ยังไม่มีทะเบียนพื้นที่ที่ยืนยันแล้ว — ไม่สร้างกลุ่มพื้นที่เอง' }
+        ];
+        return Object.assign(th, { pt: { stamp: 'ข้อมูลจาก Power BI · ครบวันถึง ' + pbDate(M.asof) + ' · ดึง ' + exTxt }, pb: {
+          empty: !live.length, emptyMsg: 'ไม่มีข้อมูลในเดือน/ตัวกรองที่เลือก', asof: pbDate(M.asof), period: period, cov: cov, sub: 'ยอดขายหน้าสถานี PT จาก Power BI · ' + period + ' · ' + cov + (SS.pbBr ? '' : ' · คลิกชื่อสาขาในตารางเพื่อดูรายสาขา'),
+          kpis: kpis, kpis2: kpis2, best: best ? 'นำกลุ่มตาม' + SORTS[sk][0] + ': ' + best : '', rank: rank, sortBtns: sortBtns, sortLbl: 'เรียงตาม ' + SORTS[sk][0] + ' · อันดับนับแยก LPG / น้ำมัน · ไม่ตัดสินจากยอดรวมอย่างเดียว',
+          hasDaily: hasDaily, noDaily: hasDaily ? '' : 'ข้อมูลรายวันมีเฉพาะ ' + pbYmLabel(pbPrevYm((M.asof || '').slice(0, 7), 1)) + '–' + pbYmLabel((M.asof || '').slice(0, 7)) + ' (Phase 1) — เลือกเดือนดังกล่าวเพื่อดูกราฟรายวัน', daily: dayBars, prevPts: prevPts, cumPts: cumPts.join(' '), tgtPts: tgtPts, fcPts: fcPts,
+          dailyLbl: 'ยอดขายรายวัน ' + pbYmLabel(ym) + ' (แท่ง) เทียบ ' + pbYmLabel(pym) + ' (เส้นประ)', cumLbl: 'ยอดสะสม (เส้นทึบ) · เป้าเดือน (เส้นตรง) · ประมาณการ (เส้นประ)',
+          dmax: S.mb(dmax), cmax: S.mb(cmax), gapTxt: gapTxt, monthly: monthly, monthlyNote: 'จำนวนสาขาที่มีข้อมูลแต่ละเดือนต่างกัน (เปิดใช้ POS ไม่พร้อมกัน) — ใต้แท่งแสดงจำนวนสาขา · ขีดสีเทา = เป้ารวมของเดือน',
+          hasProd: hasProd, prods: prods, prodNote: 'ราคาเฉลี่ย = ยอดก่อนส่วนลด ÷ ปริมาณ (บาท/ลิตร รวม VAT) · Δ ราคา เทียบ ' + pbYmLabel(pym) + ' ทั้งเดือน · ข้อมูลรายสินค้ามีเฉพาะ 2 เดือนล่าสุด',
+          dow: dow, dowNote: 'เฉลี่ยยอดขายต่อวันตามวันในสัปดาห์ จากข้อมูลรายวัน ' + (dkeys.length ? pbDate(dkeys[0]) + ' – ' + pbDate(dkeys[dkeys.length - 1]) + ' (' + dkeys.length + ' วัน)' : '–') + ' · ตัวเลข % = เทียบค่าเฉลี่ยทุกวัน',
+          hours: hours, peak: peak ? 'ชั่วโมงขายดี: ' + peak + ' · ช่วงข้อมูลเดียวกับรายวัน' : '', drivers: drivers, drvNote: drvNote, hasDrivers: drivers.length > 0,
+          memK: memK, mem: mem, memTrend: memTrend, memNote: 'สัดส่วนรายการสมาชิก = รายการที่ใช้บัตรสะสมแต้ม ÷ บิล · * บัตร Active ของเดือนที่ยังไม่จบรวมวันที่ refresh ระหว่างวัน · ไม่แสดงชื่อหรือเลขบัตรสมาชิก' + (mtNull ? ' · มี ' + mtNull + ' วัน-สาขาที่ข้อมูลสมาชิกว่าง' : ''),
+          lpg: lpg, hasLpg: lpg.length > 0, lpgNote: lpgNote, oil: oil, hasOil: oil.length > 0, oilNote: 'กำไรต่อลิตรของน้ำมัน: Data Unavailable ใน Phase 1 (ดูหัวข้อสิ่งที่ยังไม่แสดง)',
+          risks: risks, rCount: rCount, csvRank: csvRank, csvRisk: csvRisk, ins: ins, hasIns: ins.length > 0,
+          sKpis: sKpis, status: status, na: na,
+          rules: 'ยอดขาย = Goods_Amt ของบิลที่ไม่ถูกยกเลิก (Sales_Net ใน Power BI = ก่อนส่วนลด รวม VAT) · ยอดหลังส่วนลด = ก่อนส่วนลด − ส่วนลด · VAT = 7/107 ของยอดหลังส่วนลด (ตรวจแล้วตรงทุกสาขาทุกเดือน) · % รวมกลุ่มคำนวณจาก ΣA ÷ ΣB · ไม่บวกยอดนี้กับรายได้ TRCloud'
+        } });
+      }
+    };
+  };
+
+  return { 'Main.dc.html': Main, 'Products.dc.html': Products, 'Stations.dc.html': Stations, 'Wholesale.dc.html': Wholesale, 'PTBusinessIntelligence.dc.html': PTBI, 'Profit.dc.html': Profit, 'Cash.dc.html': Cash, 'Ops.dc.html': Ops, 'Strategy.dc.html': Strategy, 'Project.dc.html': Project, 'Maint.dc.html': Maint, 'Issues.dc.html': Issues };
 })();

@@ -1,0 +1,11 @@
+{
+  "_comment": "เกณฑ์สถานะของหน้า PT Business Intelligence — แก้ค่าได้ แล้วรัน python3 scripts/import_ptbi.py ใหม่ (ไม่มีข้อมูลธุรกิจในไฟล์นี้)",
+  "on": 100,
+  "monitor": 95,
+  "warning": 85,
+  "vol_drop": -10,
+  "tx_drop": -10,
+  "mem_drop": -15,
+  "disc_x": 2,
+  "stale": 2
+}

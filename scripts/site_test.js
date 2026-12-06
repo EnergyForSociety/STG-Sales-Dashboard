@@ -1,4 +1,4 @@
-// ทดสอบเว็บ static ที่เข้ารหัสแล้ว: หน้า login, ไม่มีข้อมูลจริงในไฟล์ที่ขึ้น Git, ถอดรหัสแล้วทุกหน้าแสดงผล,
+// ทดสอบเว็บ static ที่เข้ารหัสแล้ว (รวมหน้า PT Business Intelligence): หน้า login, ไม่มีข้อมูลจริงในไฟล์ที่ขึ้น Git, ถอดรหัสแล้วทุกหน้าแสดงผล,
 // เมนู 7 หมวดตามกรอบผู้บริหาร, ตัวกรองใช้ร่วมกันทุกหน้า, ธีมสามโหมด, กฎหน่วย/VAT และ key ข้ามบริษัทไม่ชน
 // ใช้: node scripts/site_test.js <site_dir> <test_key_file> [screenshot_dir]
 const { chromium } = require('playwright'); const http = require('http'); const fs = require('fs'); const path = require('path');
@@ -10,7 +10,7 @@ const srv = http.createServer((q, r) => { const f = path.join(site, decodeURICom
 
 let pass = 0; const fails = [];
 const ok = (cond, name, detail) => { if (cond) { pass++; console.log('  ✓ ' + name); } else { fails.push(name + (detail ? ' — ' + detail : '')); console.log('  ✗ ' + name + (detail ? ' — ' + detail : '')); } };
-const PAGES = ['Main', 'Products', 'Stations', 'Wholesale', 'Profit', 'Cash', 'Project', 'Strategy', 'Ops', 'Maint', 'Issues'];
+const PAGES = ['Main', 'Products', 'Stations', 'Wholesale', 'PTBusinessIntelligence', 'Profit', 'Cash', 'Project', 'Strategy', 'Ops', 'Maint', 'Issues'];
 const GROUPS = ['Executive', 'การขาย', 'การเงิน', 'โครงการ', 'กลยุทธ์', 'ปฏิบัติการ', 'สถานะข้อมูล'];
 
 srv.listen(8099, async () => {
@@ -54,7 +54,8 @@ srv.listen(8099, async () => {
       lineKeyUnique: ids.size === M.lines.length, lines: M.lines.length,
       stations: new Set(U.map(u => u.company + '|' + u.station_id)).size, units: U.length,
       prodKeyHasCo: M.products.every(x => !!x.co), lpgFactor: (bundle.ds.lpg && bundle.ds.lpg.rows[0] || {}).factor }; }, key);
-  ok(info.pages.length === 11, 'bundle มีครบ 11 หน้า', info.pages.length + ' หน้า');
+  ok(info.pages.length === 12, 'bundle มีครบ 12 หน้า', info.pages.length + ' หน้า');
+  ok(info.datasets.includes('ptbi'), 'bundle มีชุดข้อมูล ptbi (Power BI) แยกจากชุดข้อมูล TRCloud', info.datasets.join(','));
   ok(info.lineKeyUnique, 'key ข้ามบริษัทไม่ชน: บริษัท+item_id ไม่ซ้ำทั้ง ' + info.lines + ' บรรทัด');
   ok(info.stations < info.units, 'สถานีหลายธุรกิจไม่ถูกนับเป็นสถานีใหม่', info.stations + ' สถานี · ' + info.units + ' หน่วยธุรกิจ');
   ok(info.prodKeyHasCo, 'รหัสสินค้ามี company code ร่วมใน key เสมอ');
@@ -118,6 +119,42 @@ srv.listen(8099, async () => {
   ok(!mtDay.err && mtDay.min === mtDay.from && mtDay.max === mtDay.to,
     'หน้าซ่อมบำรุงกรองช่วงวันได้ ภายในช่วงวันที่ไฟล์ Factorium ครอบคลุม', mtDay.err || JSON.stringify(mtDay));
 
+
+  // 6.7) PT Business Intelligence: เมนูย่อยใต้การขาย · รวมแบบถ่วงน้ำหนัก · ไม่บวกต่างประเภท · ไม่มีชื่อ/เลขบัตรสมาชิก · drill-down
+  await p.evaluate(() => { location.hash = '#/PTBusinessIntelligence'; }); await p.waitForTimeout(1200);
+  const pb = await p.evaluate(() => {
+    const root = document.getElementById('dc-root'), t = root.innerText, D = window.STAR.data.ptbi;
+    const subs = [...root.querySelectorAll('nav [aria-label="หน้าย่อย"] a')].map(a => a.textContent.trim());
+    const cur = [...root.querySelectorAll('nav a[aria-current="page"]')].map(a => a.textContent.trim());
+    const asof = D.meta.asof, ym = asof.slice(0, 7);
+    let g = 0, b = 0, mt = 0;
+    D.branches.filter(x => x.ok).forEach(x => x.daily.forEach(r => { if (r[0].slice(0, 7) === ym && r[0] <= x.complete) { g += r[1]; b += r[4]; mt += r[5] || 0; } }));
+    const hasCard = D.branches.some(x => JSON.stringify(x).match(/CARD_NO|CUSTOMER_NAME|\b\d{16}\b/));
+    return { subs, cur, t, g, b, mt, n: D.branches.length, ok: D.meta.models_ok, hasCard, rows: root.querySelectorAll('section[aria-label="B · จัดอันดับสาขา"] tbody tr').length };
+  });
+  ok(pb.subs.join('|') === 'ธุรกิจและสินค้า|บริษัทและสถานี|ลูกค้าค้าส่ง|PT Business Intelligence' && pb.cur.includes('การขาย') && pb.cur.includes('PT Business Intelligence'),
+    'PT Business Intelligence เป็นเมนูย่อยลำดับที่ 4 ใต้หมวดการขาย (ไม่เพิ่มเมนูหลัก)', pb.subs.join(' / '));
+  const mtxt = (pb.t.match(/ยอดขายก่อนส่วนลด\s*([\d.,]+)\s*ล้านบาท/) || [])[1];
+  ok(mtxt && Math.abs(parseFloat(mtxt) - pb.g / 1e6) < 0.006, 'ยอดรวมกลุ่ม = ผลรวมยอดรายวันทุกสาขาถึงวันที่ข้อมูลครบ', mtxt + ' vs ' + (pb.g / 1e6).toFixed(2));
+  const pen = (pb.t.match(/สัดส่วนรายการสมาชิก\s*([\d.]+)%/) || [])[1];
+  ok(pen && Math.abs(parseFloat(pen) - pb.mt / pb.b * 100) < 0.06, 'สัดส่วนสมาชิกของกลุ่ม = Σรายการสมาชิก ÷ Σบิล (ไม่เฉลี่ย % ข้ามสาขา)', pen + ' vs ' + (pb.mt / pb.b * 100).toFixed(1));
+  ok(/ปริมาณ LPG[\s\S]{0,40}ล\./.test(pb.t) && /ปริมาณน้ำมัน[\s\S]{0,40}ล\./.test(pb.t) && !/ปริมาณรวม/.test(pb.t), 'ปริมาณ LPG และน้ำมันแสดงแยกกัน ไม่บวกรวม');
+  ok(/บัตร Active\s*รายสาขา/.test(pb.t) && !pb.hasCard, 'ไม่รวมบัตรสมาชิกข้ามสาขา และไม่มีเลขบัตร/ชื่อสมาชิกในชุดข้อมูล');
+  ok(/สถานะข้อมูล Power BI/.test(pb.t) && new RegExp('Semantic Model ที่ดึงสำเร็จ\\s*' + pb.ok + '/' + pb.n).test(pb.t) && /วันที่ข้อมูลครบวันล่าสุด/.test(pb.t), 'แสดงแหล่งข้อมูล วันที่ข้อมูล เวลาดึง และจำนวน Model ที่ดึงสำเร็จ/ไม่สำเร็จ');
+  ok(pb.rows === pb.n, 'ตารางจัดอันดับแสดงทุกสาขา (รวมสาขาที่ไม่มีข้อมูลพร้อมเหตุผล)', pb.rows + '/' + pb.n);
+  await p.click('section[aria-label="B · จัดอันดับสาขา"] tbody tr button'); await p.waitForTimeout(700);
+  const pb1 = await p.evaluate(() => ({ br: window.STAR.S.pbBr, rows: document.querySelectorAll('section[aria-label="B · จัดอันดับสาขา"] tbody tr').length, t: document.getElementById('dc-root').innerText }));
+  ok(pb1.br && pb1.rows === 1 && !/NaN|undefined|Infinity/.test(pb1.t), 'คลิกชื่อสาขาแล้วทั้งหน้าแสดงเฉพาะสาขานั้น', pb1.br + ' · ' + pb1.rows + ' แถว');
+  const pbPick = async (i, v) => { const el = (await p.$$('#dc-root select'))[i]; await el.selectOption(v); await p.waitForTimeout(500); };
+  await pbPick(2, ''); await pbPick(1, 'OIL');
+  const pb2 = await p.evaluate(() => ({ t: document.getElementById('dc-root').innerText, types: [...document.querySelectorAll('section[aria-label="B · จัดอันดับสาขา"] tbody tr')].map(r => r.cells[0].innerText.split('\n')[1]) }));
+  ok(pb2.types.length > 0 && pb2.types.every(x => /น้ำมัน/.test(x)) && /ปริมาณ LPG\s*N\/A/.test(pb2.t), 'ตัวกรองประเภทธุรกิจ = น้ำมัน แสดงเฉพาะสถานีน้ำมัน และ LPG เป็น N/A (ไม่ใช่ 0)', pb2.types.join(','));
+  const months = await p.evaluate(() => [...document.querySelectorAll('#dc-root select')][3].options.length);
+  await pbPick(1, ''); await pbPick(3, await p.evaluate(() => [...document.querySelectorAll('#dc-root select')][3].options[1].value));
+  const pb3 = await p.evaluate(() => document.getElementById('dc-root').innerText);
+  ok(months > 1 && /ทำได้ตามเป้า/.test(pb3) && /เดือนจบแล้ว = ยอดจริง/.test(pb3) && !/NaN|undefined|Infinity/.test(pb3), 'เลือกเดือนที่จบแล้ว: แสดง % ทำได้ตามเป้า (ไม่ใช้ Pace)', months + ' เดือนให้เลือก');
+  await pbPick(3, await p.evaluate(() => [...document.querySelectorAll('#dc-root select')][3].options[0].value));
+
   // 7) ตัวกรองใช้ร่วมกันทุกหน้า
   await p.evaluate(() => { location.hash = '#/Products'; }); await p.waitForTimeout(800);
   const filt = await p.evaluate(async () => {
@@ -134,12 +171,14 @@ srv.listen(8099, async () => {
     'ตัวกรองบริษัทใช้ร่วมกันข้ามหน้า', filt.err || JSON.stringify(filt));
 
   // 8) ธีมสามโหมด
+  await p.evaluate(() => { location.hash = '#/PTBusinessIntelligence'; }); await p.waitForTimeout(900);
   for (const t of ['auto', 'light', 'dark']) {
     const r = await p.evaluate(async (th) => { const names = { auto: 'ปกติ', light: 'สว่าง', dark: 'มืด' };
       const btn = [...document.querySelectorAll('#dc-root button')].find(b => b.textContent.trim() === names[th]);
       if (!btn) return { err: 'ไม่พบปุ่มธีม ' + names[th] }; btn.click(); await new Promise(r => setTimeout(r, 400));
       return { pref: localStorage.getItem('star-theme'), cls: document.querySelector('#dc-root > div').className }; }, t);
-    ok(!r.err && r.pref === t && /th-(light|dark)/.test(r.cls), 'ธีม ' + t + ' ใช้งานได้และจำค่าที่เลือก', r.err || JSON.stringify(r));
+    ok(!r.err && r.pref === t && /th-(light|dark)/.test(r.cls), 'ธีม ' + t + ' ใช้งานได้และจำค่าที่เลือก (หน้า PT Business Intelligence)', r.err || JSON.stringify(r));
+    if (shots) await p.screenshot({ path: path.join(shots, 'ptbi_' + t + '.png'), fullPage: false });
   }
 
   if (shots) { await p.evaluate(() => { location.hash = '#/Main'; }); await p.waitForTimeout(900); await p.screenshot({ path: path.join(shots, 'site_dashboard.png') }); }
