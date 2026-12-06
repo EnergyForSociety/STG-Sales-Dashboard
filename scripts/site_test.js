@@ -122,6 +122,15 @@ srv.listen(8099, async () => {
 
   // 6.7) PT Business Intelligence: เมนูย่อยใต้การขาย · รวมแบบถ่วงน้ำหนัก · ไม่บวกต่างประเภท · ไม่มีชื่อ/เลขบัตรสมาชิก · drill-down
   await p.evaluate(() => { location.hash = '#/PTBusinessIntelligence'; }); await p.waitForTimeout(1200);
+  const pbPick = async (i, v) => { const el = (await p.$$('#dc-root select'))[i]; await el.selectOption(v); await p.waitForTimeout(500); };
+  const pbF = await p.evaluate(() => {
+    const sec = document.querySelector('#dc-root section[aria-label="ตัวกรอง"]');
+    return { chips: [...sec.querySelectorAll('[role="group"][aria-label="บริษัท"] button')].map(b => b.textContent.trim()), dates: sec.querySelectorAll('input[type="date"]').length,
+      period: sec.querySelector('select').value, note: sec.innerText };
+  });
+  ok(pbF.chips.join(',') === 'STG,STP' && pbF.dates === 2 && pbF.period === 'last' && /ช่วงที่เลือก .* · เทียบกับ /.test(pbF.note),
+    'ตัวกรอง PT BI แบบเดียวกับหน้าบริษัทและสถานี: ช่วงเวลา · ตั้งแต่/ถึง · ชิปบริษัท STG/STP · ค่าเริ่มต้นเดือนล่าสุดที่ครบเดือน', JSON.stringify({ chips: pbF.chips, dates: pbF.dates, period: pbF.period }));
+  await pbPick(0, 'mtd');
   const pb = await p.evaluate(() => {
     const root = document.getElementById('dc-root'), t = root.innerText, D = window.STAR.data.ptbi;
     const subs = [...root.querySelectorAll('nav [aria-label="หน้าย่อย"] a')].map(a => a.textContent.trim());
@@ -145,15 +154,24 @@ srv.listen(8099, async () => {
   await p.click('section[aria-label="B · จัดอันดับสาขา"] tbody tr button'); await p.waitForTimeout(700);
   const pb1 = await p.evaluate(() => ({ br: window.STAR.S.pbBr, rows: document.querySelectorAll('section[aria-label="B · จัดอันดับสาขา"] tbody tr').length, t: document.getElementById('dc-root').innerText }));
   ok(pb1.br && pb1.rows === 1 && !/NaN|undefined|Infinity/.test(pb1.t), 'คลิกชื่อสาขาแล้วทั้งหน้าแสดงเฉพาะสาขานั้น', pb1.br + ' · ' + pb1.rows + ' แถว');
-  const pbPick = async (i, v) => { const el = (await p.$$('#dc-root select'))[i]; await el.selectOption(v); await p.waitForTimeout(500); };
   await pbPick(2, ''); await pbPick(1, 'OIL');
   const pb2 = await p.evaluate(() => ({ t: document.getElementById('dc-root').innerText, types: [...document.querySelectorAll('section[aria-label="B · จัดอันดับสาขา"] tbody tr')].map(r => r.cells[0].innerText.split('\n')[1]) }));
   ok(pb2.types.length > 0 && pb2.types.every(x => /น้ำมัน/.test(x)) && /ปริมาณ LPG\s*N\/A/.test(pb2.t), 'ตัวกรองประเภทธุรกิจ = น้ำมัน แสดงเฉพาะสถานีน้ำมัน และ LPG เป็น N/A (ไม่ใช่ 0)', pb2.types.join(','));
-  const months = await p.evaluate(() => [...document.querySelectorAll('#dc-root select')][3].options.length);
-  await pbPick(1, ''); await pbPick(3, await p.evaluate(() => [...document.querySelectorAll('#dc-root select')][3].options[1].value));
+  const months = await p.evaluate(() => [...document.querySelectorAll('#dc-root select')][0].options.length - 2);
+  await pbPick(1, ''); await pbPick(0, 'last');
   const pb3 = await p.evaluate(() => document.getElementById('dc-root').innerText);
   ok(months > 1 && /ทำได้ตามเป้า/.test(pb3) && /เดือนจบแล้ว = ยอดจริง/.test(pb3) && !/NaN|undefined|Infinity/.test(pb3), 'เลือกเดือนที่จบแล้ว: แสดง % ทำได้ตามเป้า (ไม่ใช้ Pace)', months + ' เดือนให้เลือก');
-  await pbPick(3, await p.evaluate(() => [...document.querySelectorAll('#dc-root select')][3].options[0].value));
+  // เลือกวันที่ในช่อง "ถึง" = เปลี่ยนเป็นเดือนของวันนั้น
+  const d2 = await p.evaluate(() => { const D = window.STAR.data.ptbi, ym = D.meta.asof.slice(0, 7); return ym + '-02'; });
+  await (await p.$$('#dc-root section[aria-label="ตัวกรอง"] input[type="date"]'))[1].fill(d2); await p.waitForTimeout(600);
+  const pb4 = await p.evaluate(() => ({ v: document.querySelector('#dc-root section[aria-label="ตัวกรอง"] select').value, asof: window.STAR.data.ptbi.meta.asof }));
+  ok(pb4.v === pb4.asof.slice(0, 7), 'เลือกวันที่ในช่องตั้งแต่/ถึง แล้วหน้าเปลี่ยนเป็นเดือนของวันนั้น', pb4.v);
+  // ปิดชิป STP เหลือเฉพาะ STG
+  await p.click('#dc-root [role="group"][aria-label="บริษัท"] button:nth-child(2)'); await p.waitForTimeout(600);
+  const pb5 = await p.evaluate(() => [...document.querySelectorAll('section[aria-label="B · จัดอันดับสาขา"] tbody tr')].map(r => r.cells[0].innerText.split(' ')[0].trim()));
+  ok(pb5.length > 0 && pb5.every(x => x === 'STG'), 'ปิดชิป STP แล้วตารางเหลือเฉพาะสาขา STG', pb5.length + ' สาขา');
+  await p.click('#dc-root [role="group"][aria-label="บริษัท"] button:nth-child(2)'); await p.waitForTimeout(400);
+  await pbPick(0, 'last');
 
   // 7) ตัวกรองใช้ร่วมกันทุกหน้า
   await p.evaluate(() => { location.hash = '#/Products'; }); await p.waitForTimeout(800);

@@ -1319,6 +1319,21 @@ window.STAR_PAGES = (function () {
   var pbPrevYm = function (ym, k) { var y = +ym.slice(0, 4), m = +ym.slice(5, 7) - (k || 1); while (m < 1) { m += 12; y -= 1; } return y + '-' + (m < 10 ? '0' : '') + m; };
   var pbYmLabel = function (ym) { return S.thMonth(+ym.slice(0, 4), +ym.slice(5, 7) - 1); };
   var pbDate = function (iso) { return iso ? S.thDate(S.dayOf(iso)) : '–'; };
+  var PB_CO = ['STG', 'STP'];
+  var pbCos = function () { var c = S.S.pbCos; c = Array.isArray(c) ? c.filter(function (x) { return PB_CO.indexOf(x) >= 0; }) : []; return c.length ? c : PB_CO.slice(); };
+  var pbInCo = function (b) { return pbCos().indexOf(b.company) >= 0; };
+  var pbMonths = function (D) { return Array.from(new Set([].concat.apply([], D.branches.filter(function (b) { return b.ok; }).map(function (b) { return b.monthly.filter(function (r) { return r[1] != null; }).map(function (r) { return r[0]; }); })))).sort(); };
+  var pbFull = function (D) { var a = D.meta.asof || ''; return !!a && +a.slice(8, 10) === pbDim(a.slice(0, 7)); };
+  /* เดือนที่เลือก: last = เดือนล่าสุดที่ครบเดือน · mtd = เดือนปัจจุบันถึงวันข้อมูลครบ · YYYY-MM = เดือนนั้น */
+  var pbYmOf = function (D) {
+    var months = pbMonths(D), cym = (D.meta.asof || '').slice(0, 7), p = S.S.pbP || 'last';
+    if (!months.length) return '';
+    if (months.indexOf(p) >= 0) return p;
+    if (p === 'mtd' && months.indexOf(cym) >= 0) return cym;
+    var done = months.filter(function (m) { return m < cym || (m === cym && pbFull(D)); });
+    return done.length ? done[done.length - 1] : months[months.length - 1];
+  };
+  var pbRange = function (D, ym) { if (!ym) return [0, 0]; var cym = (D.meta.asof || '').slice(0, 7); return [S.dayOf(ym + '-01'), ym === cym ? S.dayOf(D.meta.asof) : S.dayOf(ym + '-' + pbDim(ym))]; };
   var pbPct = function (v, dp) { return v == null || !isFinite(v) ? 'N/A' : S.fmt(v, dp == null ? 1 : dp) + '%'; };
   var pbChg = function (v) { return v == null || !isFinite(v) ? 'N/A' : (v >= 0 ? '+' : '−') + S.fmt(Math.abs(v), 1) + '%'; };
   var pbSevSt = function (s) { var c = PB_SEV[s] || PB_SEV['Data Unavailable']; return 'font-size: 12px; font-weight: 600; padding: 2px 9px; border-radius: 999px; white-space: nowrap; background: ' + c[0] + '; color: ' + c[1]; };
@@ -1358,21 +1373,30 @@ window.STAR_PAGES = (function () {
     return class extends Base {
       __filters() {
         var SS = S.S, D = S.data.ptbi || { branches: [], meta: {} };
-        var months = Array.from(new Set([].concat.apply([], D.branches.filter(function (b) { return b.ok; }).map(function (b) { return b.monthly.filter(function (r) { return r[1] != null; }).map(function (r) { return r[0]; }); })))).sort().reverse();
-        var cym = (D.meta.asof || '').slice(0, 7);
+        var months = pbMonths(D).slice().reverse(), cym = (D.meta.asof || '').slice(0, 7);
+        var cur = function () { return pbYmOf(D); };
+        var lo = months.length ? S.dayOf(months[months.length - 1] + '-01') : 0, hi = D.meta.asof ? S.dayOf(D.meta.asof) : lo;
+        var pickDay = function (v) { var m = S.iso(v).slice(0, 7); if (months.indexOf(m) >= 0) SS.pbP = m; };
         return { rows: [[
-          { label: 'บริษัท', options: function () { return [['', 'ทุกบริษัท (STG + STP)'], ['STG', 'STG'], ['STP', 'STP']]; }, get: function () { return SS.pbCo || ''; }, set: function (v) { SS.pbCo = v; SS.pbBr = ''; } },
-          { label: 'ประเภทธุรกิจ', options: function () { return [['', 'ทุกประเภท'], ['LPG', 'LPG'], ['OIL', 'น้ำมัน']]; }, get: function () { return SS.pbType || ''; }, set: function (v) { SS.pbType = v; SS.pbBr = ''; } },
-          { label: 'สาขา', flex: '1 1 230px', options: function () {
-            return [['', 'ทุกสาขาที่มีข้อมูล']].concat(D.branches.filter(function (b) { return (!SS.pbCo || b.company === SS.pbCo) && (!SS.pbType || b.type === SS.pbType); })
+          { label: 'ช่วงเวลา', flex: '1 1 210px', options: function () {
+            return [['last', 'เดือนล่าสุดที่ครบเดือน'], ['mtd', 'เดือนนี้ถึงวันข้อมูลล่าสุด (MTD)']].concat(months.map(function (m) { return [m, pbYmLabel(m) + (m === cym && !pbFull(D) ? ' (ยังไม่จบเดือน)' : '')]; })); },
+            get: function () { return SS.pbP || 'last'; }, set: function (v) { SS.pbP = v; } },
+          { type: 'date', label: 'ตั้งแต่', min: lo, max: hi, get: function () { return pbRange(D, cur())[0]; }, set: pickDay },
+          { type: 'date', label: 'ถึง', min: lo, max: hi, get: function () { return pbRange(D, cur())[1]; }, set: pickDay },
+          { type: 'chips', label: 'บริษัท', options: function () { return PB_CO.map(function (c) { return [c, c, S.CO_COLOR[c]]; }); }, isOn: function (c) { return pbCos().indexOf(c) >= 0; },
+            toggle: function (c) { var l = pbCos().slice(), i = l.indexOf(c); if (i >= 0) { if (l.length > 1) l.splice(i, 1); } else l.push(c); SS.pbCos = PB_CO.filter(function (x) { return l.indexOf(x) >= 0; }); SS.pbBr = ''; } }],
+          [{ label: 'ประเภทธุรกิจ', options: function () { return [['', 'ทุกประเภท'], ['LPG', 'LPG'], ['OIL', 'น้ำมัน']]; }, get: function () { return SS.pbType || ''; }, set: function (v) { SS.pbType = v; SS.pbBr = ''; } },
+          { label: 'สาขา', flex: '1 1 260px', options: function () {
+            return [['', 'ทุกสาขาที่มีข้อมูล']].concat(D.branches.filter(function (b) { return pbInCo(b) && (!SS.pbType || b.type === SS.pbType); })
               .map(function (b) { return [b.code, b.sid + ' · ' + b.name + (b.ok ? '' : ' (ไม่มีข้อมูล)')]; })); },
-            get: function () { return SS.pbBr || ''; }, set: function (v) { SS.pbBr = v; } },
-          { label: 'เดือน', flex: '1 1 200px', options: function () { return months.map(function (m) { return [m, pbYmLabel(m) + (m === cym ? ' (MTD ถึง ' + pbDate(D.meta.asof) + ')' : '')]; }); },
-            get: function () { return SS.pbYm && months.indexOf(SS.pbYm) >= 0 ? SS.pbYm : months[0]; }, set: function (v) { SS.pbYm = v; } }]],
-          reset: function () { SS.pbCo = ''; SS.pbType = ''; SS.pbBr = ''; SS.pbYm = ''; },
+            get: function () { return SS.pbBr || ''; }, set: function (v) { SS.pbBr = v; } }]],
+          reset: function () { SS.pbCos = PB_CO.slice(); SS.pbType = ''; SS.pbBr = ''; SS.pbP = 'last'; },
           note: function () {
-            return 'แหล่งข้อมูล Power BI · ' + (D.meta.workspace || '') + ' (POS หน้าสถานี) · แยกจากยอด TRCloud ในหน้าอื่น ห้ามนำมาบวกกัน · เดือนที่ยังไม่จบแสดงแบบ MTD ถึงวันที่ข้อมูลครบวัน'
-              + ' · ตัวกรองใช้กับทุกส่วนของหน้านี้และไฟล์ CSV'; } };
+            var ym = cur(); if (!ym) return 'ยังไม่มีข้อมูล';
+            var r = pbRange(D, ym), pym = pbPrevYm(ym, 1), mtd = ym === cym && !pbFull(D);
+            var pb = mtd ? S.dayOf(pym + '-' + ('0' + Math.min(S.dayDate(r[1]).getUTCDate(), pbDim(pym))).slice(-2)) : S.dayOf(pym + '-' + pbDim(pym));
+            return 'ช่วงที่เลือก ' + S.rangeLabelLong(r[0], r[1]) + ' · เทียบกับ ' + S.rangeLabelLong(S.dayOf(pym + '-01'), pb) + (mtd ? ' (ช่วงเดียวกันของเดือนก่อนหน้า) · ⚠ ช่วงนี้ยังไม่จบเดือน' : ' (เดือนก่อนหน้า)')
+              + ' · หน้านี้คำนวณทีละเดือน เลือกวันที่ใดก็ได้ในเดือนที่ต้องการ · ข้อมูล Power BI (POS หน้าสถานี) แยกจากยอด TRCloud ในหน้าอื่น ห้ามนำมาบวกกัน'; } };
       }
       renderVals() {
         var th = this.__theme(), p = th.p, SS = S.S, self = this, st = this.state || {};
@@ -1380,9 +1404,9 @@ window.STAR_PAGES = (function () {
         if (!D || !D.branches) return Object.assign(th, { pt: stamp(), pb: { empty: true, emptyMsg: 'ยังไม่มีข้อมูล PT Business Intelligence — รัน python3 scripts/import_ptbi.py (ดู docs/PTBI-DATA-INTEGRATION.md)', kpis: [], kpis2: [], rank: [], risks: [], ins: [], status: [], daily: [], monthly: [], prods: [], dow: [], hours: [], drivers: [], mem: [], lpg: [], oil: [], na: [] } });
         var M = D.meta, TH = Object.assign({}, PB_TH, M.thresholds || {});
         var all = D.branches;
-        var scope = all.filter(function (b) { return (!SS.pbCo || b.company === SS.pbCo) && (!SS.pbType || b.type === SS.pbType) && (!SS.pbBr || b.code === SS.pbBr); });
+        var scope = all.filter(function (b) { return pbInCo(b) && (!SS.pbType || b.type === SS.pbType) && (!SS.pbBr || b.code === SS.pbBr); });
         var months = Array.from(new Set([].concat.apply([], all.filter(function (b) { return b.ok; }).map(function (b) { return b.monthly.filter(function (r) { return r[1] != null; }).map(function (r) { return r[0]; }); })))).sort();
-        var ym = SS.pbYm && months.indexOf(SS.pbYm) >= 0 ? SS.pbYm : months[months.length - 1];
+        var ym = pbYmOf(D);
         var pym = pbPrevYm(ym, 1), lym = pbPrevYm(ym, 12), dim = pbDim(ym);
         var R = scope.map(function (b) {
           var c = pbMonth(b, ym), pm = null, ly = null;
@@ -1609,12 +1633,12 @@ window.STAR_PAGES = (function () {
         if (lowMem.length > 2 && MT) { var lm = lowMem[0]; addI('โอกาสทางธุรกิจ', 'Monitor', { co: lm.r.b.company, br: lm.r.b.sid + ' · ' + lm.r.b.name, issue: 'สัดส่วนรายการสมาชิกต่ำที่สุดในขอบเขตที่เลือก', kpi: pbPct(lm.v) + ' เทียบกลุ่ม ' + pbPct(MT / Bl * 100), period: period,
           impact: 'หากเพิ่มสัดส่วนให้เท่าค่ากลุ่ม = รายการสมาชิกเพิ่มราว ' + S.fmt(Math.max(MT / Bl * lm.r.c.b - lm.r.c.mt, 0), 0) + ' รายการ', driver: 'อาจเกี่ยวกับการชวนสมัคร/สแกนบัตรที่หน้าลาน หรือฐานลูกค้าขาจร (สมมติฐาน)', action: 'ทบทวนขั้นตอนชวนสมัครและสแกนบัตรที่หน้าลาน', role: 'Strategy / Branch Manager', url: lm.r.b.report_url || '' }); }
         if (momP && drivers.length) { var dd = drivers.map(function (d) { var it = d.items.slice().sort(function (a, b) { return Math.abs(parseFloat(b.v.replace(/[^\d.]/g, ''))) - Math.abs(parseFloat(a.v.replace(/[^\d.]/g, ''))); })[0]; return d.type + ': ' + it.k + ' ' + it.v; }).join(' · ');
-          addI('ข้อเสนอแนะ', momC >= momP ? 'Normal' : 'Monitor', { co: SS.pbCo || 'STG + STP', br: SS.pbBr ? (live[0] || {}).b.sid : 'ทุกสาขาในตัวกรอง', issue: 'ยอดขาย' + (momC >= momP ? 'เพิ่มขึ้น' : 'ลดลง') + 'จากเดือนก่อน (ช่วงวันเดียวกัน)', kpi: pbChg((momC / momP - 1) * 100) + ' · ' + S.mb(momC - momP), period: period, impact: 'ปัจจัยที่มีผลมากที่สุด — ' + dd,
+          addI('ข้อเสนอแนะ', momC >= momP ? 'Normal' : 'Monitor', { co: pbCos().join(' + '), br: SS.pbBr ? (live[0] || {}).b.sid : 'ทุกสาขาในตัวกรอง', issue: 'ยอดขาย' + (momC >= momP ? 'เพิ่มขึ้น' : 'ลดลง') + 'จากเดือนก่อน (ช่วงวันเดียวกัน)', kpi: pbChg((momC / momP - 1) * 100) + ' · ' + S.mb(momC - momP), period: period, impact: 'ปัจจัยที่มีผลมากที่สุด — ' + dd,
             driver: 'แยกส่วนทางคณิตศาสตร์ ไม่ใช่สาเหตุ — ราคาเปลี่ยนตามราคาประกาศของผู้ค้าน้ำมันเป็นปัจจัยภายนอก', action: momC >= momP ? 'รักษาจำนวนลูกค้าที่เพิ่มขึ้น และติดตามว่ามาจากราคาหรือจำนวนบิล' : 'มุ่งที่จำนวนบิลและลิตรต่อบิลซึ่งสาขาควบคุมได้มากกว่าราคา', role: 'Strategy / OM', url: '' }); }
 
         /* ---------- สถานะข้อมูล ---------- */
         var stale = all.filter(function (b) { return b.ok && b.stale; }).length, partial = all.filter(function (b) { return b.partial_day; }).length;
-        var status = all.filter(function (b) { return (!SS.pbCo || b.company === SS.pbCo) && (!SS.pbType || b.type === SS.pbType); }).map(function (b) {
+        var status = all.filter(function (b) { return pbInCo(b) && (!SS.pbType || b.type === SS.pbType); }).map(function (b) {
           return { code: b.sid, name: b.name, type: PB_TYPE[b.type] || '–', complete: b.ok ? pbDate(b.complete) : '–', refreshed: b.refreshed ? b.refreshed.replace(/^(\d{4})-(\d\d)-(\d\d)/, function (m, y, mo, d) { return +d + '/' + +mo + '/' + (+y + 543); }) + ' น.' : '–',
             st: !b.ok ? 'ดึงไม่สำเร็จ' : b.stale ? 'ล่าช้า ' + b.lag_days + ' วัน' : 'ล่าสุด', stSt: !b.ok ? PILL_BAD : b.stale ? PILL_WAIT : PILL_OK, note: b.ok ? (b.partial_day ? 'Refresh ระหว่างวัน ' + pbDate(b.partial_day) + ' (ไม่นับวันนั้น)' : '') : (b.err || ''), url: b.report_url || '', hasUrl: !!b.report_url };
         });

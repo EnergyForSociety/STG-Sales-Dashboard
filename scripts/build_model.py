@@ -84,7 +84,7 @@ seen = set(); dup = 0; company_ok = {}
 for ci, c in enumerate(COMPANIES):
     for rep, sign in (('iv3', 1), ('cn3', -1)):
         rows, pages, complete, fetched = load_pages(c['code'], rep)
-        refresh['sources'].append({'company': c['code'], 'report': rep.upper(), 'date_from': '2026-01-01', 'date_to': '2026-11-12',
+        refresh['sources'].append({'company': c['code'], 'report': rep.upper(), 'date_from': '2026-01-01', 'date_to': max((x['issue_date'] for x in rows), default=None),
                                    'pages': pages, 'rows': len(rows), 'complete': complete,
                                    'fetched_at': fetched.isoformat(timespec='seconds') if fetched else None})
         company_ok[c['code']] = company_ok.get(c['code'], True) and complete and bool(pages)
