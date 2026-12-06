@@ -1422,7 +1422,7 @@ window.STAR_PAGES = (function () {
       if (s.dots) s.pts.forEach(function (p) { o.dots.push({ st: 'left: ' + X(p[0]).toFixed(2) + '%; bottom: ' + Y(p[1]).toFixed(2) + '%; background: ' + s.color, tip: p[2] || '' }); });
       if (s.labels && s.pts.length) {
         var idx = s.pts.length <= 12 ? s.pts.map(function (p, i) { return i; }) : (function () { var lo = 0, hi = 0; s.pts.forEach(function (p, i) { if (p[1] < s.pts[lo][1]) lo = i; if (p[1] > s.pts[hi][1]) hi = i; }); return [lo, hi, s.pts.length - 1]; })();
-        idx.forEach(function (i) { var p = s.pts[i]; o.labs.push({ st: 'left: ' + X(p[0]).toFixed(2) + '%; bottom: ' + Y(p[1]).toFixed(2) + '%; color: var(--ink)', v: (s.fmt || pbK)(p[1]) }); });
+        idx.forEach(function (i) { var p = s.pts[i]; o.labs.push({ st: 'left: ' + X(p[0]).toFixed(2) + '%; bottom: ' + Y(p[1]).toFixed(2) + '%; color: ' + s.color + '; font-weight: 700; text-shadow: 0 0 3px var(--c-halo), 0 0 3px var(--c-halo), 0 0 6px var(--c-halo)', v: (s.fmt || pbK)(p[1]) }); });
       }
       if (s.name) o.leg.push({ v: s.name, st: 'background: ' + s.color });
     });
@@ -1532,7 +1532,7 @@ window.STAR_PAGES = (function () {
             note: momP ? 'เทียบ ' + (single ? (mtd ? '1–' + el + ' ' : '') + pbYmLabel(pym) : pbSpanLbl(PML) + (mtd ? ' (ปรับเป็นจำนวนวันเท่ากัน)' : '')) + ' · ' + momL.length + ' สาขาที่เทียบได้' : 'ไม่มีข้อมูล' + cmpLbl + 'ที่เทียบได้ครบ' }
         ];
         /* ตัวชี้วัดประกอบ: จัดเป็น 3 กลุ่ม แต่ละแถวมีคำอธิบายสั้น 1 บรรทัด รายละเอียดวิธีคำนวณอยู่ใน tooltip */
-        var rw = function (l, v, sub, tip, st) { return { label: l, value: v, sub: sub || '', tip: tip || '', st: st || 'color: var(--brand)' }; };
+        var rw = function (l, v, sub, tip, st) { return { label: l, value: v, sub: sub || '', tip: tip || '', st: st || 'color: var(--num)' }; };
         var pillSt = function (k) { var c = PB_SEV[k]; return 'display: inline-flex; align-items: baseline; gap: 6px; padding: 6px 12px; border-radius: 999px; font-size: 13px; background: ' + c[0] + '; color: ' + c[1]; };
         var groups = [
           { title: 'ยอดเงิน', sub: period, color: 'var(--brand)', rows: [
@@ -1740,7 +1740,7 @@ window.STAR_PAGES = (function () {
             driver: 'แยกส่วนทางคณิตศาสตร์ ไม่ใช่สาเหตุ — ราคาเปลี่ยนตามราคาประกาศของผู้ค้าน้ำมันเป็นปัจจัยภายนอก', action: momC >= momP ? 'รักษาจำนวนลูกค้าที่เพิ่มขึ้น และติดตามว่ามาจากราคาหรือจำนวนบิล' : 'มุ่งที่จำนวนบิลและลิตรต่อบิลซึ่งสาขาควบคุมได้มากกว่าราคา', role: 'Strategy / OM', url: '' }); }
 
         /* ---------- C (แบบ Power BI): แนวโน้มรายวัน · ยอดสะสม · เกจ · สรุปสถานะ · พฤติกรรมลูกค้า ---------- */
-        var CUR = 'var(--brand)', PRV = '#8DBF3F', TGC = '#6B6F76', FCC = '#C49A76';
+        var CUR = 'var(--c-act)', PRV = 'var(--c-prev)', TGC = 'var(--c-tgt)', FCC = 'var(--c-fc)';
         var dl = pbLine(1, [], []), cl, xlD = [];
         if (single) {
           for (i = 1; i <= dim; i++) if (i === 1 || i % 2 === 1 || i === dim) xlD.push([i - 1, String(i)]);
@@ -1754,13 +1754,13 @@ window.STAR_PAGES = (function () {
           for (i = 1; i <= dim; i++) { if (dayMap[i] == null) break; ca2 += dayMap[i]; lastD = i; actP.push([i - 1, ca2, i + ' ' + pbYmLabel(ym) + ' · สะสม ' + S.fmt(ca2, 0) + ' บาท']); }
           perDay = lastD ? ca2 / lastD : 0;
           for (i = 1; i <= dim; i++) { fcP.push([i - 1, perDay * i, 'ประมาณการสะสมวันที่ ' + i + ': ' + S.fmt(perDay * i, 0)]); if (T) tgP.push([i - 1, T * i / dim, 'เป้าสะสมวันที่ ' + i + ': ' + S.fmt(T * i / dim, 0)]); }
-          cl = pbLine(dim, [{ name: 'ยอดขายจริงสะสม', color: CUR, pts: actP, dots: true, width: 3 }, { name: 'ประมาณการสะสม', color: FCC, pts: fcP, dash: '6 4', width: 2 }].concat(T ? [{ name: 'เป้าหมายสะสม', color: TGC, pts: tgP, dash: '2 4', width: 2 }] : []), xlD);
+          cl = pbLine(dim, [{ name: 'ยอดขายจริงสะสม', color: CUR, pts: actP, dots: true, width: 3.5 }, { name: 'ประมาณการสะสม', color: FCC, pts: fcP, dash: '8 4', width: 2.5 }].concat(T ? [{ name: 'เป้าหมายสะสม', color: TGC, pts: tgP, dash: '5 4', width: 2.5 }] : []), xlD);
         } else {
           var xlM = ML.map(function (m, j) { return [j, NM > 13 && j % 2 ? '' : pbYmLabel(m)]; });
           var ca3 = 0, ct3 = 0, aP = [], tP = [], fP = [];
           ML.forEach(function (m, j) { var v = 0, t = 0, f = 0; live.forEach(function (r) { var x = pbMonth(r.b, m); if (x) { v += x.g; f += x.fc; if (r.c.tg && x.tg) t += x.tg; } }); ca3 += v; ct3 += t;
             aP.push([j, ca3, pbYmLabel(m) + ' · ยอดเดือน ' + S.mb(v) + ' · สะสม ' + S.mb(ca3)]); fP.push([j, ca3 - v + f, 'ประมาณการสะสม ' + S.mb(ca3 - v + f)]); if (t) tP.push([j, ct3, 'เป้าสะสม ' + S.mb(ct3)]); });
-          cl = pbLine(NM, [{ name: 'ยอดขายจริงสะสม', color: CUR, pts: aP, dots: true, labels: NM <= 12, width: 3 }].concat(mtd ? [{ name: 'ประมาณการสะสม', color: FCC, pts: fP, dash: '6 4', width: 2 }] : []).concat(tP.length ? [{ name: 'เป้าหมายสะสม', color: TGC, pts: tP, dash: '2 4', width: 2, dots: true }] : []), xlM);
+          cl = pbLine(NM, [{ name: 'ยอดขายจริงสะสม', color: CUR, pts: aP, dots: true, labels: NM <= 12, width: 3.5 }].concat(mtd ? [{ name: 'ประมาณการสะสม', color: FCC, pts: fP, dash: '8 4', width: 2.5 }] : []).concat(tP.length ? [{ name: 'เป้าหมายสะสม', color: TGC, pts: tP, dash: '5 4', width: 2.5, dots: true }] : []), xlM);
         }
         /* เกจ และสรุปสถานะ (เฉพาะสาขาที่มีเป้า) */
         var gf = T ? Math.max(0, gT / T) : 0, gfc = Math.min(gf, 1), ef = T && mtd ? Math.min(TTD / T, 1) : null;
@@ -1996,7 +1996,7 @@ window.STAR_PAGES = (function () {
             var v = V(k[0], m), mo = finChg(v, V(k[0], pm)), yo = hasPY ? finChg(v, V(k[0], py)) : null, cost = !!FIN_COST[k[0]];
             var l = k[1] || (v < 0 ? 'ขาดทุนสุทธิ (Net Loss)' : 'กำไรสุทธิ (Net Income)');
             return { label: l + ' · ' + finYm(m), value: finM(v), unit: 'ล้านบาท', color: k[0] === 'np' || k[0] === 'ebitda' ? (v < 0 ? 'var(--down)' : 'var(--up)') : cost ? '#C49A76' : 'var(--brand)',
-              vst: v < 0 ? 'color: var(--down)' : 'color: var(--brand)',
+              vst: v < 0 ? 'color: var(--down)' : 'color: var(--num)',
               mom: 'MoM ' + chgTxt(mo), momSt: updn(mo, cost), yoy: 'YoY ' + (hasPY ? chgTxt(yo) : 'N/A'), yoySt: updn(yo, cost),
               sub: k[0] === 'gm' ? 'อัตรากำไรขั้นต้น ' + S.fmt(V('gmp', m), 2) + '%' : k[0] === 'income' ? 'ยอดขาย ' + finM(V('sales', m)) + ' ล้าน · รายได้อื่น ' + finM(V('income', m) - V('sales', m)) + ' ล้าน' : k[0] === 'np' ? 'หลังดอกเบี้ย' + (V('tax', m) ? 'และภาษี' : ' · ยังไม่มีภาษีเงินได้ใน TRCloud') : '' };
           });
@@ -2087,7 +2087,7 @@ window.STAR_PAGES = (function () {
             acc.map(function (r) { return { cells: [r.x.acc, r.x.name, r.c, lineLbl[r.x.line] || r.x.line, finB(r.v), finB(r.p), finB(r.v - r.p)], raw: [r.x.acc, r.x.name, r.c, lineLbl[r.x.line] || r.x.line, r.v, r.p, r.v - r.p], cst: [0, 0, 0, 0, 0, 0, updn(r.v - r.p, !FIN_INC[r.x.line])] }; }), 900);
           var K = function (k) { return finSum(D, cos, k, span); };
           out.pnl = { head: 'Management P&L — ' + spanLbl, sub: coLbl + ' · จาก TRCloud งบทดลองตามงวดบัญชี · หน่วยบาท · ช่วงก่อนหน้า = ' + n + ' เดือนติดกันก่อนหน้า' + (okPY ? ' · ปีก่อน* = ไฟล์ Express' : ''),
-            kpis: [['income', 'รายได้รวม'], ['gm', 'กำไรขั้นต้น'], ['ebitda', 'EBITDA'], ['np', 'กำไร(ขาดทุน)สุทธิ']].map(function (k) { var v = K(k[0]); return { label: k[1], value: finM(v), unit: 'ล้านบาท', vst: v < 0 ? 'color: var(--down)' : 'color: var(--brand)', sub: k[0] === 'gm' ? 'อัตรากำไรขั้นต้น ' + S.fmt(K('gmp'), 2) + '%' : okPrev ? 'ช่วงก่อนหน้า ' + finM(finSum(D, cos, k[0], prevSpan)) + ' ล้าน' : '' }; }),
+            kpis: [['income', 'รายได้รวม'], ['gm', 'กำไรขั้นต้น'], ['ebitda', 'EBITDA'], ['np', 'กำไร(ขาดทุน)สุทธิ']].map(function (k) { var v = K(k[0]); return { label: k[1], value: finM(v), unit: 'ล้านบาท', vst: v < 0 ? 'color: var(--down)' : 'color: var(--num)', sub: k[0] === 'gm' ? 'อัตรากำไรขั้นต้น ' + S.fmt(K('gmp'), 2) + '%' : okPrev ? 'ช่วงก่อนหน้า ' + finM(finSum(D, cos, k[0], prevSpan)) + ' ล้าน' : '' }; }),
             t: pnlT, acc: accT, accHead: 'ยอดตามบัญชี — ' + spanLbl + ' (' + acc.length + ' รายการ)', accSub: 'ยอดสุทธิตามธรรมชาติบัญชี (รายได้เป็นบวก ค่าใช้จ่ายเป็นบวก) · กรองด้วยช่องค้นหาและบรรทัด P&L ด้านบน · ' + (flagTxt(m) || 'เลือกช่วงเดือนที่ "ตั้งแต่เดือน" และ "เดือนรายงาน"') };
         }
 

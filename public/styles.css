@@ -38,3 +38,6 @@ body{background:#F7F3EF;color:var(--ink);font-family:'IBM Plex Sans Thai','Outfi
 @media (max-width:560px){.theme-seg .seg-tx{display:none}.theme-seg button{padding:0 12px!important}}
 .dc-err{max-width:720px;margin:80px auto;padding:24px;background:#fff;border:1px solid #EFE6DE;border-left:4px solid #B42318;border-radius:4px}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+/* สีตัวเลขและเส้นกราฟให้อ่านง่ายทั้งสองธีม (ผู้ใช้ขอ: ตัวเลขสีเด่น เส้นไม่จาง) */
+.th-light{--num:#421A26;--c-act:#421A26;--c-tgt:#1D4ED8;--c-fc:#C2410C;--c-prev:#4D7C0F;--c-halo:#FFFFFF}
+.th-dark{--num:#FFD27A;--c-act:#FFD27A;--c-tgt:#8EC5FF;--c-fc:#FF9F68;--c-prev:#9BE15D;--c-halo:#221418}
