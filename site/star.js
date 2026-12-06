@@ -361,7 +361,7 @@ window.STAR = (function () {
 
   return {
     init: init, get data() { return X; }, get S() { return S; }, get M() { return M; }, get U() { return U; }, get P() { return P; }, get K() { return K; }, get L() { return L; }, get CO() { return CO; }, get MAXDAY() { return MAXDAY; },
-    TH_M: TH_M, GROUPS: GROUPS, CH: CH, CO_TH: CO_TH, CO_COLOR: CO_COLOR, NONSALES_CONTACT: NONSALES_CONTACT,
+    TH_M: TH_M, TH_MF: TH_MF, GROUPS: GROUPS, CH: CH, CO_TH: CO_TH, CO_COLOR: CO_COLOR, NONSALES_CONTACT: NONSALES_CONTACT,
     dayDate: dayDate, iso: iso, dayOf: dayOf, thDate: thDate, thMonth: thMonth, rangeLabel: rangeLabel, rangeLabelLong: rangeLabelLong, monthRange: monthRange,
     fmt: fmt, mb: mb, M2: M2, sgn: sgn, pct: pct, diffTxt: diffTxt, esc: esc,
     applyPreset: applyPreset, comparePeriod: comparePeriod, lineOK: lineOK, sel: sel, sum: sum, groupBy: groupBy, grp: grp, co: co, unitLabel: unitLabel,
