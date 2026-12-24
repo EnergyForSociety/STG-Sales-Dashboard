@@ -189,8 +189,9 @@ AZ = {k: s for k, s in st.items() if s['unit_name'] == 'Café Amazon'}; T = D['C
 ch = lambda x: x[9]['customer_organization']; bv = lambda x: x[9]['product_id'] == 'FG-Beverage'
 S1 = lambda z, f=lambda x: True: sum(x[3] for x in az if inr(x, z) and f(x))
 chk('Amazon ยอดขาย', True, num(S1(cur) / 1e6, 2) in after('CafeAmazon|def', 'ยอดขายรวม') and pc(S1(cur), S1(prv)) in T)
+sf_ = lambda x: bv(x) and not re.search('Grab|LINE MAN|SHOPEE', ch(x)); chk('Amazon หน้าร้านรวม', True, re.search(rf'หน้าร้าน {S1(cur, sf_)/S1(cur, bv)*100:.1f}%\s+{re.escape(num(S1(cur, sf_)))}\b', T) is not None)
 dv = lambda x: bv(x) and re.search('Grab|LINE MAN|SHOPEE', ch(x)); chk('Amazon เดลิเวอรี', True, f'{S1(cur, dv)/S1(cur, bv)*100:.1f}' in after('CafeAmazon|def', 'เดลิเวอรี (Grab') and num(S1(cur, dv)) in T)
-for lab, pat in (('App', '-App$'), ('Grab', 'Grab'), ('LINE MAN', 'LINE MAN'), ('Shopee', 'SHOPEE'), ('เงินสด', 'เงินสด'), ('EDC', 'EDC')):
+for lab, pat in (('QR หน้าร้าน', '-App$'), ('Grab', 'Grab'), ('LINE MAN', 'LINE MAN'), ('Shopee', 'SHOPEE'), ('เงินสด', 'เงินสด'), ('EDC', 'EDC')):
     f = lambda x: bv(x) and re.search(pat, ch(x)); chk('Amazon ช่องทาง ' + lab, True, f'{num(S1(cur, f))}\n' in re.sub(r'\n+', '\n', T) and pc(S1(cur, f), S1(prv, f)) in T)
 for k, s in AZ.items():
     f = lambda x: x[1] == k[1]; nd = len({x[2] for x in az if inr(x, cur) and f(x)}); chk('Amazon สาขา ' + s['station_name'], True, num(S1(cur, f)) in T and num(S1(cur, f) / nd) in T and pc(S1(cur, f), S1(prv, f)) in T)
@@ -202,9 +203,9 @@ import openpyxl
 nn = lambda v: float(str(v or 0).replace(',', '')); fl = {}
 for f in glob.glob(os.path.join('raw', 'or_pos', '*.xlsx')):
     W = [list(r) for r in openpyxl.load_workbook(f, data_only=True).worksheets[0].iter_rows(values_only=True)]; h = str(W[0][0])
-    mk_ = re.search(r'(\d\d)-(\d{4})\)?\s*$', h); fl.setdefault((mk_.group(2), mk_.group(1)), []).append((h, W))
+    mk_ = re.search(r'(\d\d)-(\d{4})\)?\s*$', h); fl.setdefault((str(int(mk_.group(2)) - (543 if int(mk_.group(2)) > 2400 else 0)), mk_.group(1)), []).append((h, W))
 if fl:
-    sec = lambda v: D['CafeAmazon|' + v][D['CafeAmazon|' + v].index('จากเครื่อง POS ·'):D['CafeAmazon|' + v].index('ลูกค้าสั่งผ่านช่องทางไหน')]
+    sec = lambda v: D['CafeAmazon|' + v][D['CafeAmazon|' + v].index('จากเครื่อง POS ·'):D['CafeAmazon|' + v].index('ลูกค้าซื้อและจ่ายทางไหน')]
     X = re.sub(r'\n+', '\n', sec('def')); BR = ('กาแฟ', 'ชา', 'ช็อคโกแลต', 'นม', 'Juice & Smoothies', 'NPD'); SH = lambda m: 'หน้าร้าน' if m in ('DINE IN', 'TAKE AWAY') else m
     bn_ = lambda h, W: 'พิบูลสงคราม' if '3925:' in str(W[3][0]) or ('ลิ้มพระราม5' not in h and not h.startswith('Sales Mix')) else 'พระราม 5'
     Q = {}; mq = C.Counter(); bl = C.Counter(); bv_ = C.Counter(); bk = C.Counter(); bb = C.Counter(); bs_ = C.Counter(); bm_ = C.Counter(); mv = {}; days = set(); hb_ = set()
@@ -232,6 +233,14 @@ if fl:
                 elif r[10] == 'V':
                     mv[b_][m_] += r[8]
                     if b_ in hb_ and re.search('Bakery|เบเกอรี|โอ้กะจู๋', g_): bk[m_] += r[3]
+    for b_ in ('พระราม 5', 'พิบูลสงคราม'):               # บัญชี Amazon-App ต้องเท่ากับ QR + e-Wallet + คูปอง/แลกแต้มของการขายหน้าร้านใน POS
+        for h, W in fl[max(fl)]:
+            if W[1][0] == 'Date' and bn_(h, W) == b_:
+                m_ = ''; q = 0
+                for r in W:
+                    if str(r[0]).startswith('SaleMode'): m_ = SH(r[0][10:].strip())
+                    elif hasattr(r[0], 'year') and m_ == 'หน้าร้าน': q += sum(v or 0 for k_, v in zip(W[1], r) if k_ and (re.match(r'QRPayment|blueplus\+ (wallet|Credit)', str(k_)) or k_ == 'คูปอง blueplus+'))
+                tr = sum(x[3] * 1.07 for x in az if AZ[x[0], x[1]]['station_name'] == b_ and str(x[2])[:7] == '-'.join(max(fl)) and ch(x).endswith('-App')); chk('บัญชี Amazon-App = QR/e-Wallet หน้าร้าน ' + b_, True, abs(tr - q) / q < 0.002)
     N_ = calendar.monthrange(*map(int, max(fl)))[1]; C_ = sum(sum(q.values()) for q in Q.values())
     chk('POS แก้วรวม', True, num(C_) + ' แก้ว' in X and f'\n{num(C_ / N_)} แก้ว' in X)
     for b_, q in Q.items():
