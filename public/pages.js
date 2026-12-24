@@ -20,6 +20,38 @@ window.STAR_PAGES = (function () {
     var thd = dt ? S.thDate(S.dayOf(f.slice(0, 10))) + ' ' + fetched.slice(-5) : '';
     return { stamp: 'ข้อมูลจริงจาก TRCloud · ดึง ' + thd + (extra || ''), fetched: fetched, lastDoc: S.thDate(S.MAXDAY) };
   }
+  /* ตาราง MoM · YoY ของเดือนล่าสุดที่จบแล้ว — ตัวเลขจาก data/strat.json (scripts/build_monthly.py) คำนวณใหม่ทุกครั้งที่อัปเดตข้อมูล */
+  var STR_TD = 'padding: 9px 8px; font-variant-numeric: tabular-nums; border-bottom: 1px solid var(--line); ';
+  var strRow = function (name, v, note) { return { c: [name, v, '–', '–', '–', '–', note], sm: 0, sy: 0, raw: [name, v, '', '', '', '', note] }; };
+  function strat(page, extra) {
+    var D = S.data.strat || { pages: {}, head: [] }, col = function (g) { return g > 0 ? UP : g < 0 ? DOWN : 'var(--muted)'; };
+    var rows = (D.pages[page] || []).concat(extra || []);
+    return { sub: D.sub || '', head: D.head.map(function (h, i) { return { v: h, st: 'padding: 8px; font-weight: 500; text-align: ' + (i === 0 || i === 6 ? 'left' : 'right') }; }),
+      rows: rows.map(function (r) { return { cells: r.c.map(function (v, i) { return { v: v, st: STR_TD + 'text-align: ' + (i === 0 || i === 6 ? 'left' : 'right') + (i === 3 ? '; font-weight: 600; color: ' + col(r.sm) : i === 5 ? '; font-weight: 600; color: ' + col(r.sy) : i === 6 ? '; font-size: 13px; color: var(--muted)' : '') }; }) }; }),
+      csv: function () { S.csv('STAR_MoM_YoY_' + page + '_' + (D.cur || '') + '.csv', D.head, rows.map(function (r) { return r.raw.map(function (v) { return typeof v === 'number' ? v.toFixed(4) : v == null ? '' : v; }); })); } };
+  }
+  /* เส้นปริมาณเทียบปีก่อน (data/yoy.json) — พิกัดคำนวณจากข้อมูลจริง ไม่มีจุดที่เขียนตายตัว */
+  function yoyCharts() {
+    var R = (S.data.yoy || {}).rows || [], lab = function (ym) { return S.TH_M[+ym.slice(5, 7) - 1]; };
+    if (R.length > 12) R = R.slice(-12);
+    return [['LPG หน้าร้าน (ลิตร)', 'lpg'], ['น้ำมัน STP (ลิตร)', 'stp']].map(function (d) {
+      var k = d[1], n = R.length, vals = []; R.forEach(function (r) { vals.push(r[k]); if (r[k + 'Ly'] != null) vals.push(r[k + 'Ly']); });
+      var lo = Math.min.apply(null, vals), hi = Math.max.apply(null, vals), pad = (hi - lo) * 0.12 || 1; lo -= pad; hi += pad;
+      var X = function (i) { return 48 + (n > 1 ? i / (n - 1) : 0) * 442; }, Y = function (v) { return 172 - (v - lo) / (hi - lo) * 150; };
+      var L = R[n - 1] || {}, both = R.filter(function (r) { return r[k + 'Ly'] != null; });
+      var a = both.reduce(function (t, r) { return t + r[k]; }, 0), b = both.reduce(function (t, r) { return t + r[k + 'Ly']; }, 0);
+      var py = function (r) { return r[k + 'Ly'] != null ? S.pct(r[k], r[k + 'Ly']) : 'ไม่มีฐาน'; };
+      var y1 = L.m ? +L.m.slice(0, 4) + 543 : '', best = both.slice().sort(function (x, z) { return (z[k] / z[k + 'Ly']) - (x[k] / x[k + 'Ly']); });
+      return { name: d[0], head: L.m ? lab(L.m) + ' YoY ' + py(L) + ' · สะสม ' + lab(both[0].m) + '–' + lab(both[both.length - 1].m) + ' ' + S.pct(a, b) : '', headSt: 'font-size: 13px; font-weight: 600; color: ' + (a >= b ? UP : DOWN),
+        cur: R.map(function (r, i) { return X(i).toFixed(1) + ',' + Y(r[k]).toFixed(1); }).join(' '), ly: R.map(function (r, i) { return r[k + 'Ly'] == null ? '' : X(i).toFixed(1) + ',' + Y(r[k + 'Ly']).toFixed(1); }).filter(Boolean).join(' '),
+        dots: R.map(function (r, i) { return { st: 'position: absolute; width: 9px; height: 9px; margin: -4.5px 0 0 -4.5px; border-radius: 999px; background: var(--brand); left: ' + (X(i) / 560 * 100).toFixed(2) + '%; top: ' + (Y(r[k]) / 200 * 100).toFixed(2) + '%', tip: lab(r.m) + ' ' + String(+r.m.slice(0, 4) + 543).slice(2) + ': ' + S.fmt(r[k]) + ' ลิตร · ปีก่อน ' + (r[k + 'Ly'] == null ? 'ไม่มีฐาน' : S.fmt(r[k + 'Ly']) + ' ลิตร') + ' (YoY ' + py(r) + ')' }; }),
+        yl: [0.1, 0.5, 0.9].map(function (f) { var v = lo + (hi - lo) * f; return { v: S.fmt(v / 1000) + 'k', st: 'position: absolute; right: ' + ((560 - 42) / 560 * 100).toFixed(1) + '%; font-size: 11px; line-height: 1; transform: translateY(-50%); color: var(--muted); top: ' + (Y(v) / 200 * 100).toFixed(1) + '%' }; }),
+        xl: R.map(function (r, i) { return { v: lab(r.m), st: 'position: absolute; bottom: 0; transform: translateX(-50%); font-size: 11px; color: var(--muted); left: ' + (X(i) / 560 * 100).toFixed(2) + '%' }; }),
+        l1: { v: String(y1), st: 'position: absolute; left: 89%; transform: translateY(-50%); font-size: 12px; font-weight: 600; color: var(--brand); top: ' + (Y(L[k]) / 200 * 100).toFixed(1) + '%' },
+        l2: { v: L[k + 'Ly'] != null ? String(y1 - 1) : '', st: 'position: absolute; left: 89%; transform: translateY(-50%); font-size: 12px; color: var(--sandtx); top: ' + (L[k + 'Ly'] != null ? Y(L[k + 'Ly']) / 200 * 100 : 0).toFixed(1) + '%' },
+        note: best.length ? 'ดีที่สุดเทียบปีก่อน ' + lab(best[0].m) + ' ' + py(best[0]) + ' · ต่ำสุด ' + lab(best[best.length - 1].m) + ' ' + py(best[best.length - 1]) + ' · สูงกว่าปีก่อน ' + both.filter(function (r) { return r[k] > r[k + 'Ly']; }).length + ' จาก ' + both.length + ' เดือน' : '' };
+    });
+  }
   /* ตัวกรองมาตรฐานหน้ายอดขาย */
   function salesFilters(rows2) {
     var F = S.F;
@@ -40,7 +72,8 @@ window.STAR_PAGES = (function () {
         var cnt = { a: (a / 1e6 * p).toFixed(2), b: pv == null ? '–' : (a - pv >= 0 ? '+' : '−') + (Math.abs(a - pv) / 1e6 * p).toFixed(2), c: (retail / 1e6 * p).toFixed(2), d: (nShare * p).toFixed(1) + '%' };
         var k = {
           aD: pv ? (a >= pv ? '▲ ' : '▼ ') + S.pct(a, pv) : 'ไม่มีช่วงเทียบ', aP: pv ? 'จาก ' + S.mb(pv) : '', aStyle: "font-family: 'Outfit', sans-serif; font-weight: 500; color: " + (a >= (pv || 0) ? '#9FE0A8' : '#F5A3A3'),
-          bNote: pv == null ? 'ไม่มีช่วงเปรียบเทียบ (ข้อมูลเริ่ม ม.ค. 2569)' : 'เทียบ ' + c.cmpLabel + ' · YoY: ยังไม่มี (ข้อมูลเริ่ม ม.ค. 2569)',
+          bStyle: "font-family: 'Outfit', 'IBM Plex Sans Thai', sans-serif; font-size: 32px; font-weight: 500; line-height: 1.2; color: " + (pv == null ? 'var(--ink)' : dcol(a - pv)),
+          bNote: pv == null ? 'ไม่มีช่วงเปรียบเทียบ (ข้อมูลเริ่ม ม.ค. 2569)' : 'เทียบ ' + c.cmpLabel + (S.gapAdj(c) ? ' · ⚠ มีวันที่เอกสารยังไม่ครบ · ' + S.gapAdj(c) : ''),
           cLbl: 'ค้าปลีก', cD: retailP ? (retail >= retailP ? '▲ ' : '▼ ') + S.pct(retail, retailP) : '', cP: '· ' + S.fmt(a ? retail / a * 100 : 0, 1) + '% ของยอด', cStyle: NUM + 'font-weight: 500; color: ' + dcol(retail - (retailP || 0)),
           dD: nShareP == null ? '' : (nShare >= nShareP ? '▲ ' : '▼ ') + S.fmt(Math.abs(nShare - nShareP), 1) + ' จุด', dP: subs.length ? '· ' + subs.map(function (x) { return x[0] + ' ' + S.mb(x[1]); }).join(' · ') : '· ไม่มียอด Non-Oil ในตัวกรอง', dStyle: NUM + 'font-weight: 500; color: ' + dcol(nShare - (nShareP || 0))
         };
@@ -50,7 +83,7 @@ window.STAR_PAGES = (function () {
           groups: function () { S.csv('STAR_ยอดตามกลุ่มธุรกิจ.csv', ['กลุ่มธุรกิจ', c.label + ' (บาท)', c.cmpLabel + ' (บาท)', 'ผลต่าง (บาท)'], b.groups.map(function (g) { return [g.name, g.c.toFixed(2), g.p == null ? '' : g.p.toFixed(2), g.p == null ? '' : (g.c - g.p).toFixed(2)]; })); },
           insights: function () { S.csv('STAR_ประเด็นผู้บริหาร.csv', ['ข้อ', 'ประเด็น', 'ตัวเลข', 'สิ่งที่พบ', 'ขอบเขต', 'ผลกระทบ', 'ควรตรวจสอบ', 'ผู้รับผิดชอบ'], b.insights.map(function (i) { return [i.n, i.title, i.fig, i.found, i.scope, i.impact, i.action, i.owner]; })); }
         };
-        return Object.assign(b, th, { cnt: cnt, k: k, exp: exp, pt: Object.assign(stamp(), { label: c.label }) });
+        return Object.assign(b, th, { cnt: cnt, k: k, exp: exp, str: strat('Main'), yoyc: yoyCharts(), pt: Object.assign(stamp(), { label: c.label }) });
       }
       __calc(c) {
         var self = this, st = this.state || {}, view = st.view || 'co', p = this.__theme().p;
@@ -64,31 +97,32 @@ window.STAR_PAGES = (function () {
         var step = [1, 2, 2.5, 5, 10].map(function (x) { var e = Math.pow(10, Math.floor(Math.log10(maxT / 4))); return x * e; }).find(function (s) { return s * 4 >= maxT; }) || maxT / 4;
         var top = step * 4, unit = top >= 4e6 ? 1e6 : 1e3;
         var axis = [4, 3, 2, 1, 0].map(function (i) { return { v: S.fmt(step * i / unit, step / unit < 1 ? 1 : 0), st: 'position: absolute; right: 0; bottom: ' + (i / 4 * 260 - 6) + 'px; line-height: 1' }; });
-        var A0 = S.dayDate(c.a).getUTCMonth(), B0 = S.dayDate(c.b).getUTCMonth(), lastM = S.dayDate(S.MAXDAY), partialLast = lastM.getUTCDate() !== new Date(Date.UTC(lastM.getUTCFullYear(), lastM.getUTCMonth() + 1, 0)).getUTCDate();
+        var A0 = S.mIdx(c.a), B0 = S.mIdx(c.b), lastM = S.dayDate(S.MAXDAY), partialLast = lastM.getUTCDate() !== new Date(Date.UTC(lastM.getUTCFullYear(), lastM.getUTCMonth() + 1, 0)).getUTCDate();
         var months = mon.map(function (m, i) {
           var t = m.total, sel = i >= A0 && i <= B0;
           var segs = keys.map(function (k, j) { return { k: k, v: m.vals[j], color: colors[j] }; }).filter(function (x) { return x.v > 0; }).reverse()
             .map(function (x) { return { st: 'height: ' + (t > 0 ? (x.v / t * 100).toFixed(2) : 0) + '%; background: ' + x.color }; });
-          return { lbl: m.label + ' ' + String(lastM.getUTCFullYear() + 543).slice(2), h: (t / top * 100 * p).toFixed(2) + '%', segs: segs, op: i === n - 1 && partialLast ? '0.45' : '1',
-            tip: m.label + ' · รวม ' + S.mb(t) + ' · ' + keys.map(function (k, j) { return k + ' ' + S.mb(m.vals[j]); }).join(' · '),
+          return { lbl: m.full, h: (t / top * 100 * p).toFixed(2) + '%', segs: segs, op: i === n - 1 && partialLast ? '0.45' : '1',
+            tip: m.full + ' · รวม ' + S.mb(t) + ' · ' + keys.map(function (k, j) { return k + ' ' + S.mb(m.vals[j]); }).join(' · '),
             colStyle: 'flex: 1; min-width: 0; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; padding: 0 8px; ' + (sel ? 'background: var(--tint)' : ''),
             lblStyle: 'flex: 1; min-width: 0; text-align: center; font-size: 12px; white-space: nowrap; ' + (sel ? 'color: var(--brand); font-weight: 600' : 'color: var(--muted)') };
         });
         var full = mon.slice(0, partialLast ? n - 1 : n), ma = [];
         for (var i = 2; i < full.length; i++) ma.push({ i: i, v: (full[i].total + full[i - 1].total + full[i - 2].total) / 3 });
         var maPts = ma.map(function (d) { return ((d.i + 0.5) / n * 1100).toFixed(1) + ',' + (260 - d.v / top * 260 * p).toFixed(1); }).join(' ');
-        var maDots = ma.map(function (d) { return { tip: mon[d.i].label + ' เฉลี่ย 3 เดือน ' + S.mb(d.v), style: 'position: absolute; width: 9px; height: 9px; margin: 0 0 -4.5px -4.5px; border-radius: 999px; background: var(--card); border: 2px solid var(--brand); left: ' + ((d.i + 0.5) / n * 100).toFixed(2) + '%; bottom: ' + (d.v / top * 100 * p).toFixed(2) + '%' }; });
+        var maDots = ma.map(function (d) { return { tip: mon[d.i].full + ' เฉลี่ย 3 เดือน ' + S.mb(d.v), style: 'position: absolute; width: 9px; height: 9px; margin: 0 0 -4.5px -4.5px; border-radius: 999px; background: var(--card); border: 2px solid var(--brand); left: ' + ((d.i + 0.5) / n * 100).toFixed(2) + '%; bottom: ' + (d.v / top * 100 * p).toFixed(2) + '%' }; });
         var legend = keys.map(function (k, j) { return { name: k, sw: 'width: 12px; height: 12px; border-radius: 2px; background: ' + colors[j] }; });
         var vbtn = function (id, label) { var on = view === id; return { label: label, pressed: String(on), pick: function () { self.setState({ view: id }); },
           style: 'min-height: 38px; padding: 0 14px; border: 0; border-radius: 3px; font: inherit; font-size: 14px; cursor: pointer; ' + (on ? 'background: var(--hero); font-weight: 600; color: #FFFFFF' : 'background: transparent; color: var(--muted)') }; };
         var views = [vbtn('co', 'บริษัท'), vbtn('biz', 'ธุรกิจ'), vbtn('ch', 'ช่องทาง')];
-        var chartNote = (partialLast ? mon[n - 1].label + ' ' + String(lastM.getUTCFullYear() + 543).slice(2) + ' ถึง ' + S.thDate(S.MAXDAY) + ' (ยังไม่จบเดือน ไม่ควรเทียบกับเดือนเต็ม) · ' : '') + 'หน่วยแกน: ' + (unit === 1e6 ? 'ล้านบาท' : 'พันบาท');
+        var chartNote = (partialLast ? mon[n - 1].full + ' ถึง ' + S.thDate(S.MAXDAY) + ' (ยังไม่จบเดือน ไม่ควรเทียบกับเดือนเต็ม) · ' : '') + 'หน่วยแกน: ' + (unit === 1e6 ? 'ล้านบาท' : 'พันบาท');
 
         /* บริษัท */
         var byC = S.groupBy(c.cur, S.co), byCp = S.groupBy(c.cmp, S.co);
         var companies = S.CO.filter(function (x) { return S.S.cos.indexOf(x) >= 0; }).map(function (code) {
           var rc = byC.get(code) || 0, rp = c.cp ? (byCp.get(code) || 0) : null, sh = c.tc ? rc / c.tc * 100 : 0;
-          return { code: code, th: S.CO_TH[code], rc: rc, rp: rp, cur: S.M2(rc), prev: rp == null ? '–' : S.M2(rp), diff: S.diffTxt(rc, rp), share: S.fmt(sh, 1) + '%', color: S.CO_COLOR[code], chip: chip(code),
+          var lg = S.gapInfo(c).units.filter(function (x) { return x.co === code && x.cur; });
+          return { code: code, th: S.CO_TH[code] + (lg.length ? ' · ⚠ เอกสารขาดบางวัน ' + lg.length + ' หน่วย' : ''), rc: rc, rp: rp, cur: S.M2(rc), prev: rp == null ? '–' : S.M2(rp), diff: S.diffTxt(rc, rp), share: S.fmt(sh, 1) + '%', color: S.CO_COLOR[code], chip: chip(code),
             diffStyle: NUM + 'font-size: 14px; font-weight: 500; color: ' + dcol(rc - (rp || 0)), bar: 'height: 100%; border-radius: 999px; width: ' + sh.toFixed(1) + '%; background: ' + S.CO_COLOR[code] };
         });
         var tot = { n: companies.length, v: S.mb(c.tc), d: S.diffTxt(c.tc, c.tp), dStyle: 'font-weight: 500; font-size: 14px; color: ' + dcol(c.tc - (c.tp || 0)) };
@@ -152,7 +186,7 @@ window.STAR_PAGES = (function () {
           vols: function () { S.csv('STAR_ปริมาณและราคาเฉลี่ย.csv', ['บริษัท', 'สินค้า', 'กลุ่ม', 'หน่วย', 'ปริมาณ', 'ปริมาณช่วงเทียบ', 'ราคาเฉลี่ย', 'ราคาเฉลี่ยช่วงเทียบ'], b.vols.map(function (v) { return [v.co, v.name, v.grp, v.unit, v.q.toFixed(2), v.qp == null ? '' : v.qp.toFixed(2), v.pr == null ? '' : v.pr.toFixed(4), v.prp == null ? '' : v.prp.toFixed(4)]; })); },
           gps: function () { S.csv('STAR_กำไรขั้นต้นIV3.csv', ['กลุ่ม', 'หน่วยย่อย', 'ยอดขาย (บาท)', 'ความครอบคลุมต้นทุน', 'GP (บาท)', 'GP%'], b.gps.map(function (g) { return [g.grp, g.name, g.s.toFixed(2), g.cov, g.show ? g.g.toFixed(2) : '', g.gpp]; })); }
         };
-        return Object.assign(b, th, { exp: exp, pt: stamp(), scope: c.scope });
+        return Object.assign(b, th, { exp: exp, str: strat('Products'), pt: stamp(), scope: c.scope });
       }
       __calc(c) {
         var P = S.P, sub = function (l) { return P[l[3]].sub || P[l[3]].group; };
@@ -181,11 +215,11 @@ window.STAR_PAGES = (function () {
         var mon = S.monthly(function (l) { var g = S.grp(l); return g === 'น้ำมัน' || g === 'LPG' ? g : 'อื่น'; }, ['น้ำมัน', 'LPG', 'อื่น']);
         var ax = niceAxis(Math.max.apply(null, mon.map(function (m) { return m.total; }))), last = S.dayDate(S.MAXDAY);
         var partial = last.getUTCDate() !== new Date(Date.UTC(last.getUTCFullYear(), last.getUTCMonth() + 1, 0)).getUTCDate();
-        var A0 = S.dayDate(c.a).getUTCMonth(), B0 = S.dayDate(c.b).getUTCMonth();
+        var A0 = S.mIdx(c.a), B0 = S.mIdx(c.b);
         var mix = mon.map(function (m, i) {
           var t = m.total || 1, sel = i >= A0 && i <= B0;
           return { lbl: m.label, h: (m.total / ax.top * 100).toFixed(1) + '%', s1: (m.vals[0] / t * 100).toFixed(1) + '%', s2: (m.vals[1] / t * 100).toFixed(1) + '%', s3: (m.vals[2] / t * 100).toFixed(1) + '%',
-            op: i === mon.length - 1 && partial ? '0.45' : '1', tip: m.label + ' · น้ำมัน ' + S.mb(m.vals[0]) + ' · LPG ' + S.mb(m.vals[1]) + ' · อื่น ๆ ' + S.mb(m.vals[2]),
+            op: i === mon.length - 1 && partial ? '0.45' : '1', tip: m.full + ' · น้ำมัน ' + S.mb(m.vals[0]) + ' · LPG ' + S.mb(m.vals[1]) + ' · อื่น ๆ ' + S.mb(m.vals[2]),
             colStyle: 'flex: 1; min-width: 0; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; padding: 0 3px; ' + (sel ? 'background: var(--tint)' : ''),
             lblStyle: 'flex: 1; min-width: 0; text-align: center; font-size: 12px; white-space: nowrap; ' + (sel ? 'color: var(--brand); font-weight: 600' : 'color: var(--muted)') };
         });
@@ -204,11 +238,11 @@ window.STAR_PAGES = (function () {
         c.cur.forEach(function (l) { var k = S.grp(l) + '|' + sub(l), a = gm.get(k) || { s: 0, cs: 0, cost: 0 }; a.s += l[7]; if (l[8] > 0) { a.cs += l[7]; a.cost += l[8]; } gm.set(k, a); });
         var gps = Array.from(gm).filter(function (x) { return Math.abs(x[1].s) > 1; }).sort(function (a, b) { return b[1].s - a[1].s; }).map(function (x) {
           var k = x[0].split('|'), a = x[1], cov = a.s > 0 ? a.cs / a.s : 0, show = cov >= 0.9, g = a.cs - a.cost;
-          return { grp: k[0], name: k[1], s: a.s, g: g, show: show, sales: S.mb(a.s), cov: S.fmt(cov * 100, 0) + '%',
+          return { grp: k[0], name: k[1], s: a.s, g: g, show: show, sales: S.mb(a.s), cov: S.fmt(Math.abs(cov) < 0.005 ? 0 : cov * 100, 0) + '%',
             covBar: 'height: 100%; border-radius: 999px; width: ' + Math.min(100, cov * 100).toFixed(0) + '%; background: ' + (show ? 'var(--up)' : '#C49A76'),
             gp: show ? S.mb(g) : 'ไม่แสดง', gpp: show && a.cs ? S.fmt(g / a.cs * 100, 1) + '%' : '–', gpStyle: NUM + 'font-weight: 500; color: ' + (show ? dcol(g) : 'var(--muted)') };
         });
-        return { matrix: matrix, units: units, mix: mix, mixAxis: ax.vals, mixNote: ax.unitTxt + ' · ' + (last.getUTCFullYear() + 543) + ' · ตามตัวกรองบริษัท/ช่องทาง/สถานี/กลุ่ม (ไม่ขึ้นกับช่วงเวลา)', vols: vols, gps: gps };
+        return { matrix: matrix, units: units, mix: mix, mixAxis: ax.vals, mixNote: ax.unitTxt + ' · ' + mon[0].full + '–' + mon[mon.length - 1].full + ' · ตามตัวกรองบริษัท/ช่องทาง/สถานี/กลุ่ม (ไม่ขึ้นกับช่วงเวลา)', vols: vols, gps: gps };
       }
     };
   };
@@ -227,7 +261,7 @@ window.STAR_PAGES = (function () {
         var stk = this.__stock(c);
         exp.stk = function () { S.csv('STAR_ส่วนต่างสต๊อกตรวจนับ.csv', ['บริษัท', 'สถานี/หน่วย', 'ส่วนเกินจากตรวจนับ (ลิตร)', 'ขายเดือนเดียวกัน (ลิตร)', '% ของปริมาณขาย', 'มูลค่า ณ ต้นทุน', 'ถ้าเป็นยอดขายที่ไม่ได้บันทึก', 'จำนวนเดือน', 'เอกสาร'],
           stk.rows.map(function (r) { return [r.co, r.name, r.q.toFixed(2), r.s.toFixed(2), r.p.toFixed(2), r.v.toFixed(2), r.r.toFixed(2), r.n, r.docs]; })); };
-        return Object.assign(b, th, { exp: exp, gpu: gpu, stk: stk, pt: stamp() });
+        return Object.assign(b, th, { exp: exp, gpu: gpu, stk: stk, str: strat('Stations'), pt: stamp() });
       }
       /* ใบปรับปรุงสต๊อกจากการตรวจนับสิ้นเดือน (data/stock.json) เทียบปริมาณขายเดือนเดียวกัน · ใช้เดือนที่วันสิ้นเดือนอยู่ในช่วงที่เลือก ถ้าไม่มีใช้ทั้งปี */
       __stock(c) {
@@ -246,8 +280,10 @@ window.STAR_PAGES = (function () {
         var lpg = rows.filter(function (r) { return /LPG/.test(S.U[r.ui].business_group); }), oil = rows.filter(function (r) { return /น้ำมัน/.test(S.U[r.ui].business_group); });
         var sm = function (rs, k) { return rs.reduce(function (t, r) { return t + r[k]; }, 0); };
         var pct = function (rs) { var s = sm(rs, 's'); return s ? sm(rs, 'q') / s * 100 : 0; };
-        var lastM = Array.from(months).sort().pop() || '2026-01', lbl = ytd ? 'ม.ค.–' + S.TH_M[+lastM.slice(5, 7) - 1] + ' (ช่วงที่เลือกยังไม่มีการตรวจนับสิ้นเดือน จึงแสดงทั้งปี)' : c.label;
-        return { note: lbl + ' · ทุกใบเป็นการปรับเพิ่ม (นับได้มากกว่าในบัญชี) ไม่พบใบปรับลด · ข้อมูลจากใบปรับปรุงสต๊อกใน TRCloud',
+        var ml = Array.from(months).sort(), ymT = function (x) { return S.thMonth(+x.slice(0, 4), +x.slice(5, 7) - 1); };
+        var lbl = ytd ? (ml.length ? ymT(ml[0]) + '–' + ymT(ml[ml.length - 1]) : '') + ' (ช่วงที่เลือกยังไม่มีการตรวจนับสิ้นเดือน จึงแสดงทุกเดือนที่มี)' : c.label;
+        var minus = inP.filter(function (x) { return x[3] < 0; }), lp = lpg.map(function (r) { return r.p; }).sort(function (a, b) { return a - b; });
+        return { note: lbl + ' · ' + (minus.length ? 'ปรับเพิ่ม ' + (inP.length - minus.length) + ' ใบ ปรับลด ' + minus.length + ' ใบ' : 'ทั้ง ' + inP.length + ' ใบเป็นการปรับเพิ่ม (นับได้มากกว่าในบัญชี) ไม่พบใบปรับลด') + ' · ข้อมูลจากใบปรับปรุงสต๊อกใน TRCloud',
           kpis: [{ label: 'LPG ส่วนเกินจากตรวจนับ', value: S.fmt(pct(lpg), 2) + '%', sub: S.fmt(sm(lpg, 'q')) + ' ลิตร · ' + S.mb(sm(lpg, 'v')) + ' บาท ณ ต้นทุน' },
             { label: 'น้ำมัน ส่วนเกินจากตรวจนับ', value: S.fmt(pct(oil), 2) + '%', sub: S.fmt(sm(oil, 'q')) + ' ลิตร · ' + S.mb(sm(oil, 'v')) + ' บาท ณ ต้นทุน' },
             { label: 'ถ้าส่วนเกิน LPG เป็นยอดขายที่ไม่ได้บันทึก', value: S.mb(sm(lpg, 'r')), sub: 'บาท ก่อน VAT · คิดที่ราคาขายเฉลี่ยของสถานีเดือนนั้น' }],
@@ -255,7 +291,7 @@ window.STAR_PAGES = (function () {
             return { co: u.company, chip: chip(u.company), name: S.unitLabel(u), q: r.q, s: r.s, p: r.p, v: r.v, r: r.r, n: r.n.size, docs: r.docs.join(' '),
               qty: S.fmt(r.q) + ' ล.', sold: S.fmt(r.s) + ' ล.', pct: S.fmt(r.p, 2) + '%', val: S.fmt(r.v), rev: S.fmt(r.r),
               bar: 'display: block; height: 100%; border-radius: 999px; width: ' + (r.p / mx * 100).toFixed(0) + '%; background: ' + (hi ? 'var(--down)' : 'var(--sand)') }; }),
-          foot: 'ใบปรับปรุง LPG ที่พบทั้งปีเป็นส่วนเกินทั้งหมด เกือบทุกสถานีทุกเดือน ราว 2–3% ของปริมาณขาย (ปกติควรใกล้ศูนย์ หรือขาดเล็กน้อย) — สาเหตุที่เป็นไปได้: ① ปริมาณรับเข้าตามใบส่งของ (แปลง กก.→ลิตร) ต่ำกว่าปริมาณจริง ② มิเตอร์หัวจ่ายหรือ POS บันทึกขายไม่ครบ ③ วิธีวัดสต๊อกในถัง · ควรให้ฝ่ายปฏิบัติการเทียบมิเตอร์หัวจ่ายกับยอด POS และตรวจอัตราแปลงหน่วยของผู้ค้า' };
+          foot: (lp.length ? 'ส่วนต่าง LPG รายสถานีในช่วงนี้อยู่ระหว่าง ' + S.fmt(lp[0], 2) + '% ถึง ' + S.fmt(lp[lp.length - 1], 2) + '% ของปริมาณขาย (ปกติควรใกล้ศูนย์ หรือขาดเล็กน้อย) — ' : '') + 'สาเหตุที่เป็นไปได้: ① ปริมาณรับเข้าตามใบส่งของ (แปลง กก.→ลิตร) ต่ำกว่าปริมาณจริง ② มิเตอร์หัวจ่ายหรือ POS บันทึกขายไม่ครบ ③ วิธีวัดสต๊อกในถัง · ควรให้ฝ่ายปฏิบัติการเทียบมิเตอร์หัวจ่ายกับยอด POS และตรวจอัตราแปลงหน่วยของผู้ค้า' };
       }
       /* กำไรขั้นต้นต่อหน่วย (บาท/ลิตร หรือ บาท/กก.) จากคอลัมน์ต้นทุนใน IV3 · เฉพาะสินค้าที่มีหน่วยปริมาณ · เทียบค่ากลางของสถานีประเภทเดียวกัน */
       __gpu(c) {
@@ -317,12 +353,12 @@ window.STAR_PAGES = (function () {
         } else {
           var tc = units.reduce(function (t, r) { return t + r.c; }, 0), tp = c.cp ? units.reduce(function (t, r) { return t + (r.p || 0); }, 0) : null;
           var lastAll = units.reduce(function (m, r) { return Math.max(m, S.unitLast[r.ui] == null ? -1 : S.unitLast[r.ui]); }, -1);
-          var fullN = units.filter(function (r) { return r.have >= days || /NGV|สำนักงาน|ค่าเช่า|7-Eleven/.test(r.u.station_name + r.main); }).length;
+          var fullN = units.filter(function (r) { return !S.unitGaps(r.ui, c.a, c.b).length; }).length;
           var nCo = Array.from(new Set(units.map(function (r) { return r.u.company; })));
           sel = { head: 'ภาพรวมตามตัวกรอง', isOne: false, co: 'รวม', chip: chip(''), name: units.length ? 'ทุกสถานีและหน่วยธุรกิจ' : 'ไม่มีข้อมูลในตัวกรอง',
             sub: units.length ? units.length + ' หน่วย · ' + nCo.join(' · ') + ' · ' + groups.join(' / ') + ' · กดแถวในตารางเพื่อดูรายสถานี' : '',
             cur: units.length ? S.mb(tc) : '–', prev: tp == null ? '–' : S.mb(tp), diff: tp == null ? '' : S.diffTxt(tc, tp), diffStyle: NUM + 'font-weight: 500; color: ' + dcol(tc - (tp || 0)),
-            shareLbl: 'หน่วยที่มีรายการครบทุกวัน', share: units.length ? fullN + '/' + units.length + ' หน่วย' : '–',
+            shareLbl: 'หน่วยที่เอกสารไม่ขาดวัน', share: units.length ? fullN + '/' + units.length + ' หน่วย' : '–',
             daysLbl: 'จำนวนวันในช่วง', days: days + ' วัน', last: lastAll >= 0 ? S.iso(lastAll) : '–', mapping: false, clear: function () {} };
         }
         sel.curLbl = c.label; sel.prevLbl = c.cmpLabel;
@@ -348,7 +384,7 @@ window.STAR_PAGES = (function () {
   };
 
   /* ================= 6 · ลูกค้าค้าส่ง ================= */
-  var WS_ST = { 'เพิ่มขึ้น': ['var(--upbg)', 'var(--up)'], 'ลดลง': ['#FDF1D3', '#7A5300'], 'คงที่': ['var(--tint)', 'var(--muted)'], 'ลูกค้าใหม่': ['#E6E8F1', '#3E4A7C'],
+  var WS_ST = { 'เพิ่มขึ้น': ['var(--upbg)', 'var(--up)'], 'ลดลง': ['#FDF1D3', '#7A5300'], 'คงที่': ['var(--tint)', 'var(--muted)'], 'ลูกค้าใหม่': ['#E6E8F1', '#3E4A7C'], 'กลับมาซื้อ': ['#E6E8F1', '#3E4A7C'],
     'หยุดซื้อ': ['var(--downbg)', 'var(--down)'], 'หยุดซื้อนานแล้ว': ['var(--tint)', 'var(--muted)'] };
   var Wholesale = function (Base) {
     return class extends Base {
@@ -366,7 +402,7 @@ window.STAR_PAGES = (function () {
           months: function () { S.csv('STAR_ค้าส่งรายเดือน.csv', ['เดือน', 'กก.', 'บาท (ไม่รวม VAT)', 'บาท/กก.', 'จำนวนลูกค้า'], b.months.map(function (m) { return [m.lbl, m.kgv.toFixed(2), m.amt.toFixed(2), m.ppkv == null ? '' : m.ppkv.toFixed(4), m.nc]; })); },
           customers: function () { S.csv('STAR_ลูกค้าค้าส่ง.csv', ['ลูกค้า', 'รหัส', 'สถานะ', b.label + ' (บาท)', b.cmpLabel + ' (บาท)', 'กก.', 'บาท/กก.', 'ซื้อครั้งล่าสุด', 'เดือนที่ซื้อ'], b.customers.map(function (c) { return [c.name, c.code, c.status, c.c.toFixed(2), c.p.toFixed(2), c.kgv.toFixed(2), c.ppkv == null ? '' : c.ppkv.toFixed(4), c.lastIso, c.span]; })); }
         };
-        return Object.assign(b, th, { cnt: cnt, exp: exp, pt: stamp() });
+        return Object.assign(b, th, { cnt: cnt, exp: exp, str: strat('Wholesale'), pt: stamp() });
       }
       __calc() {
         S.applyPreset();
@@ -379,7 +415,7 @@ window.STAR_PAGES = (function () {
         ws.forEach(function (l) {
           var n = nameOf(l), c = C.get(n) || { name: n, codes: new Set(), c: 0, p: 0, kg: 0, kgp: 0, months: new Set(), first: 1e9, last: -1, byM: {} };
           c.codes.add(K[l[10]][0]); c.first = Math.min(c.first, l[0]); c.last = Math.max(c.last, l[0]);
-          var m = S.dayDate(l[0]).getUTCMonth(); c.months.add(m); c.byM[m] = (c.byM[m] || 0) + l[7];
+          var m = S.mIdx(l[0]); c.months.add(m); c.byM[m] = (c.byM[m] || 0) + l[7];
           if (l[0] >= a && l[0] <= bb) { c.c += l[7]; c.kg += kgOf(l); }
           if (cp && l[0] >= cp[0] && l[0] <= cp[1]) { c.p += l[7]; c.kgp += kgOf(l); }
           C.set(n, c);
@@ -388,6 +424,7 @@ window.STAR_PAGES = (function () {
           if (c.c > 0 && c.p <= 0 && c.first >= (cp ? cp[0] : a)) return 'ลูกค้าใหม่';
           if (c.c <= 0 && c.p > 0) return 'หยุดซื้อ';
           if (c.c <= 0 && c.p <= 0) return 'หยุดซื้อนานแล้ว';
+          if (c.c > 0 && c.p <= 0) return 'กลับมาซื้อ';
           var d = c.c - c.p;
           if (c.p > 0 && Math.abs(d) >= 50000 && Math.abs(d / c.p) >= 0.1) return d > 0 ? 'เพิ่มขึ้น' : 'ลดลง';
           return 'คงที่';
@@ -402,7 +439,7 @@ window.STAR_PAGES = (function () {
         var nCust = shown.filter(function (c) { return c.c > 0; }).length, nCustP = shown.filter(function (c) { return c.p > 0; }).length, nYear = shown.length;
         /* ผู้ที่หยุดซื้อ: เฉลี่ย 3 เดือนก่อนเดือนที่ซื้อครั้งสุดท้าย */
         var lostAll = shown.filter(function (c) { return c.status === 'หยุดซื้อ' || c.status === 'หยุดซื้อนานแล้ว'; }).map(function (c) {
-          var lm = S.dayDate(c.last).getUTCMonth(), xs = [lm - 3, lm - 2, lm - 1].filter(function (m) { return m >= 0; }).map(function (m) { return c.byM[m] || 0; });
+          var lm = S.mIdx(c.last), m0 = S.mIdx(0), xs = [lm - 3, lm - 2, lm - 1].filter(function (m) { return m >= m0; }).map(function (m) { return c.byM[m] || 0; });
           c.avg = xs.length ? xs.reduce(function (s, v) { return s + v; }, 0) / xs.length : (c.byM[lm] || 0); return c;
         }).sort(function (x, y) { return y.avg - x.avg; });
         var newN = shown.filter(function (c) { return c.status === 'ลูกค้าใหม่'; }).length;
@@ -411,20 +448,20 @@ window.STAR_PAGES = (function () {
           aD: S.diffTxt(tc, tp), aSt: "font-family: 'Outfit', sans-serif; font-size: 14px; font-weight: 500; color: " + (tc >= (tp || 0) ? '#9FE0A8' : '#FFB4A8'),
           bD: cp ? (kg >= kgp ? '▲ +' : '▼ −') + S.fmt(Math.abs(kg - kgp)) + ' กก.' + (kgp ? ' (' + S.pct(kg, kgp) + ')' : '') : '', bSt: NUM + 'font-weight: 500; color: ' + dcol(kg - kgp),
           bP: '· ' + (ppk == null ? '–' : S.fmt(ppk, 2)) + ' บาท/กก.' + (ppkp != null ? ' (เดิม ' + S.fmt(ppkp, 2) + ')' : ''),
-          cNote: 'ช่วงเทียบ ' + nCustP + ' ราย · ทั้งปี ' + nYear + ' ราย', lostN: lostAll.length, newN: newN,
+          cNote: 'ช่วงเทียบ ' + nCustP + ' ราย · ตั้งแต่ ' + S.thDate(0) + ' รวม ' + nYear + ' ราย', lostN: lostAll.length, newN: newN,
           lostAvg: lostAll.length ? 'เคยซื้อเฉลี่ยรวม ~' + S.mb(lostAll.reduce(function (s, c) { return s + c.avg; }, 0)) + ' บาท/เดือน' : 'ไม่มีลูกค้าหยุดซื้อในตัวกรอง'
         };
         /* รายเดือน */
-        var last = S.dayDate(S.MAXDAY), nM = last.getUTCMonth() + 1, MM = [];
+        var win = S.mWin(), nM = win.length, MM = [];
         for (var m = 0; m < nM; m++) MM.push({ kgv: 0, amt: 0, cust: new Set() });
-        ws.forEach(function (l) { if (!shownSet.has(nameOf(l))) return; var mm = MM[S.dayDate(l[0]).getUTCMonth()]; mm.kgv += kgOf(l); mm.amt += l[7]; if (l[7] > 0) mm.cust.add(nameOf(l)); });
+        ws.forEach(function (l) { if (!shownSet.has(nameOf(l))) return; var mm = MM[S.mIdx(l[0])]; if (!mm) return; mm.kgv += kgOf(l); mm.amt += l[7]; if (l[7] > 0) mm.cust.add(nameOf(l)); });
         var mxKg = Math.max.apply(null, MM.map(function (x) { return x.kgv; }).concat([1]));
         var e = Math.pow(10, Math.floor(Math.log10(mxKg / 4))), step = [1, 2, 2.5, 5, 10].map(function (x) { return x * e; }).find(function (s) { return s * 4 >= mxKg; }), topKg = step * 4;
-        var A0 = S.dayDate(a).getUTCMonth(), B0 = S.dayDate(bb).getUTCMonth();
+        var A0 = S.mIdx(a), B0 = S.mIdx(bb);
         var months = MM.map(function (x, i) {
           var none = x.kgv <= 0, sel = i >= A0 && i <= B0, pp = x.kgv ? x.amt / x.kgv : null;
-          return { lbl: S.TH_M[i], kgv: x.kgv, amt: x.amt, ppkv: pp, nc: x.cust.size, price: pp == null ? '–' : S.fmt(pp, 2), cust: none ? 'ยังไม่มี' : x.cust.size + ' ราย', kg: none ? '' : S.fmt(x.kgv / 1000),
-            tip: S.TH_M[i] + ' · ' + (none ? 'ไม่มีรายการ' : S.fmt(x.kgv) + ' กก. · ' + S.fmt(pp, 2) + ' บาท/กก. · ' + x.cust.size + ' ราย'),
+          return { lbl: win[i].label, kgv: x.kgv, amt: x.amt, ppkv: pp, nc: x.cust.size, price: pp == null ? '–' : S.fmt(pp, 2), cust: none ? 'ยังไม่มี' : x.cust.size + ' ราย', kg: none ? '' : S.fmt(x.kgv / 1000),
+            tip: win[i].full + ' · ' + (none ? 'ไม่มีรายการ' : S.fmt(x.kgv) + ' กก. · ' + S.fmt(pp, 2) + ' บาท/กก. · ' + x.cust.size + ' ราย'),
             colStyle: 'flex: 1; min-width: 0; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; gap: 4px; padding: 0 3px; ' + (sel ? 'background: var(--tint)' : ''),
             barStyle: none ? 'height: 6px; width: 6px; border-radius: 50%; background: #E07A2E; align-self: center' : 'height: ' + (x.kgv / topKg * 100).toFixed(1) + '%; background: ' + (sel ? 'var(--hero)' : '#C49A76') + '; border-radius: 3px 3px 0 0',
             lblStyle: 'font-size: 12px; ' + (sel ? 'color: var(--brand); font-weight: 600' : 'color: var(--muted)') };
@@ -445,7 +482,7 @@ window.STAR_PAGES = (function () {
         var upc = shown.filter(function (c) { return c.status === 'เพิ่มขึ้น'; }).sort(function (x, y) { return (y.c - y.p) - (x.c - x.p); });
         var moves = dn.slice(0, 5).concat(upc.slice(0, 3)).map(function (c) { return { name: c.name, val: S.diffTxt(c.c, c.p), style: NUM + 'font-size: 13px; font-weight: 500; white-space: nowrap; color: ' + dcol(c.c - c.p) }; });
         var mn = S.TH_M;
-        var order = { 'เพิ่มขึ้น': 1, 'ลดลง': 2, 'คงที่': 3, 'ลูกค้าใหม่': 0, 'หยุดซื้อ': 4, 'หยุดซื้อนานแล้ว': 5 };
+        var order = { 'เพิ่มขึ้น': 1, 'ลดลง': 2, 'คงที่': 3, 'กลับมาซื้อ': 0.5, 'ลูกค้าใหม่': 0, 'หยุดซื้อ': 4, 'หยุดซื้อนานแล้ว': 5 };
         var customers = shown.slice().sort(function (x, y) { return (order[x.status] - order[y.status]) || (y.c - x.c) || (y.last - x.last); }).map(function (c) {
           var st = WS_ST[c.status], strip = [];
           for (var m = 0; m < nM; m++) strip.push('width: 12px; height: 14px; border-radius: 2px; background: ' + (c.months.has(m) ? (m >= A0 && m <= B0 ? 'var(--hero)' : '#C49A76') : 'var(--tint)'));
@@ -454,116 +491,114 @@ window.STAR_PAGES = (function () {
             cur: c.c ? S.mb(c.c) : '–', prev: cp ? (c.p ? S.mb(c.p) : '–') : '–', diff: cp ? S.diffTxt(c.c, c.p) : '–', kg: c.kg ? S.fmt(c.kg) : '–', ppk: c.kg ? S.fmt(c.c / c.kg, 2) : '–',
             stStyle: 'font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 999px; white-space: nowrap; background: ' + st[0] + '; color: ' + st[1],
             diffStyle: NUM + 'font-weight: 500; white-space: nowrap; color: ' + (c.c === c.p ? '#8C7B80' : dcol(c.c - c.p)), strip: strip,
-            span: ms.length + ' เดือน · ล่าสุด ' + mn[S.dayDate(c.last).getUTCMonth()] };
+            span: ms.length + ' เดือน · ล่าสุด ' + S.thMonth(S.dayDate(c.last).getUTCFullYear(), S.dayDate(c.last).getUTCMonth()) };
         });
-        return { tc: tc, kg: kg, nCust: nCust, k: k, months: months, mAxis: mAxis, mNote: 'พันกิโลกรัม · ตัวเลขใต้แท่ง = บาท/กก. · ' + (last.getUTCFullYear() + 543) + ' (ไม่ขึ้นกับช่วงเวลา)',
+        return { tc: tc, kg: kg, nCust: nCust, k: k, months: months, mAxis: mAxis, mNote: 'พันกิโลกรัม · ตัวเลขใต้แท่ง = บาท/กก. · ' + win[0].full + '–' + win[nM - 1].full + ' (ไม่ขึ้นกับช่วงเวลา)',
           mNote2: 'แถวล่างสุด = จำนวนลูกค้าที่ซื้อในเดือน' + (noneM.length ? ' · ' + noneM.join(', ') + ' ยังไม่มีรายการค้าส่ง (จุดส้ม — ไม่ใช่ยอดศูนย์ที่ยืนยันแล้ว)' : ''),
           pv: pvq, lost: lost, lostTitle: 'ลูกค้าหยุดซื้อ ' + lostAll.length + ' ราย' + (lostAll.length > lost.length ? ' (แสดง ' + lost.length + ' รายที่เคยซื้อมากสุด)' : ''),
           moves: moves, movesTitle: 'ซื้อลดลง ' + dn.length + ' ราย · เพิ่มขึ้น ' + upc.length + ' ราย', newNote: newN ? 'ลูกค้าใหม่ในช่วงนี้ ' + newN + ' ราย' : 'ไม่มีลูกค้าใหม่ในช่วงนี้',
-          customers: customers, custNote: 'แถบ = เดือนที่มีการซื้อจริง · สีเข้ม = เดือนในช่วงที่เลือก · แสดง ' + shown.length + ' จาก ' + all.length + ' รายที่ซื้อในปี ' + (last.getUTCFullYear() + 543),
-          stripHead: 'เดือนที่ซื้อ ม.ค.–' + S.TH_M[nM - 1], label: label, cmpLabel: cmpLabel };
+          customers: customers, custNote: 'แถบ = เดือนที่มีการซื้อจริง · สีเข้ม = เดือนในช่วงที่เลือก · แสดง ' + shown.length + ' จาก ' + all.length + ' รายที่เคยซื้อตั้งแต่ ' + S.thDate(0),
+          stripHead: 'เดือนที่ซื้อ ' + win[0].full + '–' + win[nM - 1].full, label: label, cmpLabel: cmpLabel };
       }
     };
   };
 
-  /* ================= 2 · กำไรรายสถานี (ข้อมูล P&L รายเดือนจาก design/data/station_pl.json) ================= */
-  var KIND = { oil: 'น้ำมัน · บาท/ลิตร', lpg: 'LPG ค้าปลีก · บาท/ลิตร', ws: 'LPG ค้าส่ง · บาท/กก.', none: 'ไม่มียอดขาย · มีค่าเช่า', hq: 'ส่วนกลาง' };
-  var KIND_F = { oil: 'สถานีน้ำมัน', lpg: 'สถานี LPG ค้าปลีก', ws: 'LPG ค้าส่ง', none: 'สาขาไม่มียอดขาย', hq: 'ส่วนกลาง' };
-  function plRows() {
-    var d = S.data.station_pl || {}, out = [];
-    Object.keys(d).forEach(function (k) { d[k].forEach(function (r) { out.push(Object.assign({ co: k.toUpperCase() }, r)); }); });
-    out.forEach(function (r) {
-      var rent = r.exp_5141001 || 0, opx = (r.opex_ap || 0) + (r.opex_exp || 0);
-      r.rent = rent; r.opex = opx - rent; r.tr = r.transport || 0; r.sal = r.salary || 0;
-      r.kind = /สำนักงานใหญ่|ไม่ระบุ/.test(r.unit) ? 'hq' : r.oil_l ? 'oil' : r.lpg_l ? 'lpg' : r.lpg_kg ? 'ws' : (r.rev || 0) === 0 ? 'none' : 'oil';
-      r.m = r.oil_l ? (r.oil_rev - r.oil_cost) / r.oil_l : r.lpg_l ? (r.lpg_rev - r.lpg_cost) / r.lpg_l : r.lpg_kg ? (r.lpg_rev - r.lpg_cost) / r.lpg_kg : null;
-    });
-    return out;
-  }
+  /* ================= 2 · กำไรรายสถานี — data/station_pl.json จากงบกำไรขาดทุนแยกแผนกของ TRCloud (scripts/build_station_pl.py) =================
+     กำไรขั้นต้น = รายได้ − COGS · กำไรส่วนเกิน = กำไรขั้นต้น − ค่าใช้จ่ายขายและบริหารของแผนกนั้น (ก่อนค่าเสื่อม ดอกเบี้ย ภาษี)
+     ผลรวมทุกแผนก = EBITDA ในหน้าการเงินทุกบริษัททุกเดือน (สคริปต์หยุดถ้าไม่ตรง) */
+  var KIND = { oil: 'น้ำมัน · บาท/ลิตร', lpg: 'LPG ค้าปลีก · บาท/ลิตร', ws: 'LPG ค้าส่ง · บาท/กก.', ngv: 'NGV · ค่าบริหารสถานี', nonoil: 'Non-Oil', none: 'ไม่ได้ดำเนินการเอง · ให้เช่าต่อ/ปิด', hq: 'ส่วนกลาง' };
+  var KIND_F = { oil: 'สถานีน้ำมัน', lpg: 'สถานี LPG ค้าปลีก', ws: 'LPG ค้าส่ง', ngv: 'สถานี NGV', nonoil: 'Café Amazon / 7-Eleven', none: 'สาขาที่ไม่ได้ดำเนินการเอง', hq: 'ส่วนกลาง / ไม่ระบุสถานี' };
+  var plRows = function () { return ((S.data.station_pl || {}).rows || []); };
   var mLabel = function (ym) { var a = ym.split('-'); return S.TH_M[+a[1] - 1] + ' ' + (+a[0] + 543); };
   var Profit = function (Base) {
     return class extends Base {
       __filters() {
-        var SS = S.S, months = Array.from(new Set(plRows().map(function (r) { return r.month; }))).sort().reverse();
+        var SS = S.S, D = S.data.station_pl || { months: [], flags: {} }, months = D.months.slice().reverse();
         return { rows: [[
-          { label: 'เดือน', options: function () { return months.map(function (m, i) { return [m, mLabel(m) + (i === 0 ? ' (ล่าสุด)' : '')]; }); }, get: function () { return SS.plMonth || months[0]; }, set: function (v) { SS.plMonth = v; } },
-          { label: 'บริษัท', options: function () { return [['', 'STG + STP'], ['STG', 'STG'], ['STP', 'STP']]; }, get: function () { return SS.plCo; }, set: function (v) { SS.plCo = v; } },
+          { label: 'เดือน', options: function () { return months.map(function (m, i) { return [m, mLabel(m) + (i === 0 ? ' (ล่าสุด)' : '') + (D.flags[m] ? ' · เบื้องต้น' : '')]; }); }, get: function () { return SS.plMonth || months[0]; }, set: function (v) { SS.plMonth = v; } },
+          { label: 'บริษัท', options: function () { return [['', 'STG + STP + TWP'], ['STG', 'STG'], ['STP', 'STP'], ['TWP', 'TWP']]; }, get: function () { return SS.plCo; }, set: function (v) { SS.plCo = v; } },
           { label: 'ประเภทหน่วย', options: function () { return [['', 'ทุกประเภท']].concat(Object.keys(KIND_F).map(function (k) { return [k, KIND_F[k]]; })); }, get: function () { return SS.plKind; }, set: function (v) { SS.plKind = v; } }]],
           reset: function () { SS.plMonth = ''; SS.plCo = ''; SS.plKind = ''; },
-          note: function () { return 'ข้อมูล P&L รายสถานีมีเฉพาะ ' + months.slice().reverse().map(mLabel).join(', ') + ' · เทียบกับเดือนก่อนหน้าที่มีข้อมูล · ส่วนกลางรวมค่าใช้จ่ายสำนักงานใหญ่และ Management fee'; } };
+          note: function () { var m = SS.plMonth || months[0]; return 'จากบัญชีแยกประเภทใน TRCloud แยกตามแผนก · ผลรวมทุกหน่วยเท่ากับ EBITDA ในหน้าการเงิน · เทียบกับเดือนก่อนหน้า' + (D.flags[m] ? ' · ⚠ ' + mLabel(m) + ' เป็นผลเบื้องต้น: ' + D.flags[m].join(' · ') : ''); } };
       }
       renderVals() {
-        var th = this.__theme(), p = th.p, SS = S.S, all = plRows();
-        var months = Array.from(new Set(all.map(function (r) { return r.month; }))).sort();
+        var th = this.__theme(), p = th.p, SS = S.S, D = S.data.station_pl || { months: [], flags: {} }, all = plRows(), months = D.months;
         var mo = SS.plMonth && months.indexOf(SS.plMonth) >= 0 ? SS.plMonth : months[months.length - 1], mp = months[months.indexOf(mo) - 1] || null;
         var keep = function (r) { return (!SS.plCo || r.co === SS.plCo) && (!SS.plKind || r.kind === SS.plKind); };
         var cur = all.filter(function (r) { return r.month === mo && keep(r); }), prev = all.filter(function (r) { return r.month === mp && keep(r); });
-        var key = function (r) { return r.co + '|' + r.unit; }, P0 = new Map(prev.map(function (r) { return [key(r), r]; }));
-        var sum = function (rows, f) { return rows.reduce(function (s, r) { return s + (f(r) || 0); }, 0); };
+        var key = function (r) { return r.co + '|' + r.dept; }, P0 = new Map(prev.map(function (r) { return [key(r), r]; }));
+        var sum = function (rows, f) { return rows.reduce(function (s, r) { return s + (f(r) || 0); }, 0); }, fld = function (k) { return function (r) { return r[k]; }; };
         var st = function (rows) { return rows.filter(function (r) { return r.kind !== 'hq'; }); }, hq = function (rows) { return rows.filter(function (r) { return r.kind === 'hq'; }); };
-        var gp = sum(cur, function (r) { return r.gp; }), gpP = mp ? sum(prev, function (r) { return r.gp; }) : null;
-        var con = sum(st(cur), function (r) { return r.contrib; }), conP = mp ? sum(st(prev), function (r) { return r.contrib; }) : null;
-        var central = -sum(hq(cur), function (r) { return r.contrib; }), total = sum(cur, function (r) { return r.contrib; }), totalP = mp ? sum(prev, function (r) { return r.contrib; }) : null;
-        var big = function (v) { return Math.abs(v) >= 1e6; }, val = function (v) { return big(v) ? (v / 1e6 * p).toFixed(2) : S.fmt(v * p); }, un = function (v) { return big(v) ? 'ล้านบาท' : 'บาท'; };
+        var gp = sum(st(cur), fld('gp')), gpP = mp ? sum(st(prev), fld('gp')) : null;
+        var con = sum(st(cur), fld('contrib')), conP = mp ? sum(st(prev), fld('contrib')) : null;
+        var central = -sum(hq(cur), fld('contrib')), hqCogs = sum(hq(cur), fld('cogs')), hqInc = sum(hq(cur), fld('rev')), total = sum(cur, fld('contrib')), totalP = mp ? sum(prev, fld('contrib')) : null;
+        var neg = function (v) { return (v < 0 ? '−' : '') + S.mb(Math.abs(v)); };
+        var big = function (v) { return Math.abs(v) >= 1e6; }, val = function (v) { return (v < 0 ? '−' : '') + (big(v) ? S.fmt(Math.abs(v) / 1e6 * p, 2) : S.fmt(Math.abs(v) * p)); }, un = function (v) { return big(v) ? 'ล้านบาท' : 'บาท'; };
+        var dTxt = function (a, b) { return (a >= b ? '▲ +' : '▼ −') + S.mb(Math.abs(a - b)); };
         var kp = [
-          { label: 'กำไรขั้นต้น' + (SS.plCo ? ' ' + SS.plCo : ' STG + STP'), v: gp, sub: S.diffTxt(gp, gpP) + (mp ? ' · ' + mLabel(mp) + ' ' + S.mb(gpP) : ''), hero: true, up: gp >= (gpP || 0) },
-          { label: 'กำไรส่วนเกินของสถานี', v: con, sub: mp ? 'เดิม ' + S.mb(conP) + ' (' + mLabel(mp) + ')' : '', up: con >= (conP || 0) },
-          { label: 'ค่าใช้จ่ายส่วนกลาง', v: central, sub: hq(cur).length ? 'สำนักงานใหญ่ ' + hq(cur).map(function (r) { return r.co; }).join(' + ') : 'ไม่อยู่ในตัวกรอง', up: null },
-          { label: 'ผลรวมหลังหักส่วนกลาง', v: total, sub: mp ? 'เดิม ' + (totalP < 0 ? 'ติดลบ ' : '') + S.mb(Math.abs(totalP)) : '', up: null, warn: total < 0 }
+          { label: 'กำไรขั้นต้นของสถานี', v: gp, sub: mp ? dTxt(gp, gpP) + ' · ' + mLabel(mp) + ' ' + neg(gpP) : '', hero: true, up: gp >= (gpP || 0) },
+          { label: 'กำไรส่วนเกินของสถานี', v: con, sub: mp ? dTxt(con, conP) + ' · ' + mLabel(mp) + ' ' + neg(conP) : '', up: con >= (conP || 0) },
+          { label: 'ส่วนกลางสุทธิ (ค่าใช้จ่าย − รายได้)', v: central, sub: hq(cur).length ? 'สำนักงานใหญ่และรายการที่ไม่ระบุสถานี' + (hqInc > 1e6 ? ' · มีรายได้ส่วนกลาง ' + S.mb(hqInc) : '') + (Math.abs(hqCogs) > 1000 ? ' · รวมต้นทุนขายที่ไม่ระบุสถานี ' + neg(hqCogs) : '') : 'ไม่อยู่ในตัวกรอง', up: null },
+          { label: SS.plKind ? 'ผลรวมตามตัวกรอง' : 'ผลรวม = EBITDA (ตรงกับหน้าการเงิน)', v: total, sub: mp ? dTxt(total, totalP) + ' · ' + mLabel(mp) + ' ' + neg(totalP) : '', up: null, warn: total < 0 }
         ];
         var kpis = kp.map(function (k) { return { label: k.label, value: val(k.v), unit: un(k.v), sub: k.sub,
           style: 'flex: 1 1 240px; border-radius: 4px; padding: 20px 22px; display: flex; flex-direction: column; gap: 6px; ' + (k.hero ? 'background: var(--hero); color: #FFFFFF' : 'background: var(--card); border: 1px solid var(--line); border-top: 3px solid ' + (k.warn ? 'var(--down)' : 'var(--sand)') + '; color: var(--brand)'),
           labelStyle: 'font-size: 14px; color: ' + (k.hero ? 'var(--herotx)' : 'var(--muted)'), subStyle: 'font-size: 13px; color: ' + (k.hero ? (k.up ? '#9FE0A8' : '#FFB4A8') : (k.up === true ? 'var(--up)' : k.up === false ? 'var(--down)' : 'var(--muted)')) }; });
-        /* สะพานกำไร */
-        var trs = sum(st(cur), function (r) { return r.tr; }), ops = sum(st(cur), function (r) { return r.rent + r.opex; }), sals = sum(st(cur), function (r) { return r.sal; });
-        var steps = [['กำไรขั้นต้น', gp, 'pos'], ['ค่าขนส่ง', trs, 'neg'], ['ค่าเช่าและค่าใช้จ่ายสถานี', ops, 'neg'], ['เงินเดือนพนักงานสถานี', sals, 'neg'], ['ค่าใช้จ่ายส่วนกลาง', central, 'neg'], ['ผลรวม', total, 'tot']];
-        var mx = Math.max(gp, 1), run = gp;
+        /* สะพานกำไร: ทุกแท่งเริ่มจากยอดสะสมก่อนหน้า · แกนรองรับค่าติดลบ · ผลรวมสุดท้ายต้องเท่ากับ total */
+        var sc = st(cur), rents = sum(sc, fld('rent')), sals = sum(sc, fld('salary')), opx = sum(sc, fld('opex')), sell = sum(sc, fld('sell'));
+        var steps = [['กำไรขั้นต้นของสถานี', gp, 'pos'], ['เงินเดือนพนักงานสถานี', sals, 'neg'], ['ค่าเช่า', rents, 'neg'], ['ส่งเสริมการขายและขนส่ง', sell, 'neg'], ['ค่าไฟ ซ่อม ภาษี ประกัน และอื่น ๆ', opx, 'neg'], ['ส่วนกลางสุทธิ', central, 'neg'], ['ผลรวม', total, 'tot']];
+        var run = 0, bars = steps.map(function (b) { var a0, a1; if (b[2] === 'pos') { a0 = 0; a1 = b[1]; run = b[1]; } else if (b[2] === 'neg') { a0 = run; run -= b[1]; a1 = run; } else { a0 = 0; a1 = b[1]; } return [Math.min(a0, a1), Math.max(a0, a1)]; });
+        var lo = Math.min.apply(null, bars.map(function (b) { return b[0]; }).concat([0])), hi = Math.max.apply(null, bars.map(function (b) { return b[1]; }).concat([1])), span = hi - lo;
         var bridge = steps.map(function (b, i) {
-          var left, w;
-          if (b[2] === 'pos') { left = 0; w = b[1]; } else if (b[2] === 'neg') { run -= b[1]; left = Math.max(0, run); w = b[1]; } else { left = Math.min(0, b[1]); w = Math.abs(b[1]); }
-          var color = b[2] === 'pos' ? 'var(--brand)' : b[2] === 'neg' ? 'var(--sand)' : (b[1] >= 0 ? 'var(--up)' : 'var(--down)');
-          return { label: b[0], val: (b[2] === 'neg' ? '−' : (b[1] < 0 ? '−' : '')) + S.fmt(Math.abs(b[1]) / 1e6, 2),
+          var minus = b[2] === 'neg' ? b[1] > 0 : b[1] < 0;
+          var color = b[2] === 'pos' ? 'var(--brand)' : b[2] === 'neg' ? (b[1] >= 0 ? 'var(--sand)' : 'var(--up)') : (b[1] >= 0 ? 'var(--up)' : 'var(--down)');
+          return { label: b[0], val: (minus ? '−' : b[2] === 'neg' && b[1] < 0 ? '+' : '') + S.fmt(Math.abs(b[1]) / 1e6, 2),
             labelStyle: 'font-size: 14px; ' + (b[2] === 'neg' ? 'color: var(--muted)' : 'font-weight: 600'),
-            barStyle: 'position: absolute; top: 0; bottom: 0; left: ' + Math.max(0, left / mx * 100).toFixed(2) + '%; width: ' + Math.min(100, Math.max(0.6, Math.abs(w) / mx * 100)).toFixed(2) + '%; background: ' + color + '; border-radius: 3px; animation-delay: ' + (0.15 + i * 0.12) + 's',
-            valStyle: NUM + 'font-size: 15px; font-weight: 500; text-align: right; color: ' + (b[2] === 'neg' || b[1] < 0 ? 'var(--down)' : 'var(--ink)') };
+            barStyle: 'position: absolute; top: 0; bottom: 0; left: ' + ((bars[i][0] - lo) / span * 100).toFixed(2) + '%; width: ' + Math.max(0.6, (bars[i][1] - bars[i][0]) / span * 100).toFixed(2) + '%; background: ' + color + '; border-radius: 3px; animation-delay: ' + (0.15 + i * 0.12) + 's',
+            valStyle: NUM + 'font-size: 15px; font-weight: 500; text-align: right; color: ' + (minus ? 'var(--down)' : 'var(--ink)') };
         });
-        /* กำไรต่อลิตร สถานีน้ำมัน */
+        /* กำไรขั้นต้นต่อลิตร สถานีน้ำมัน */
         var oils = cur.filter(function (r) { return r.kind === 'oil' && r.m != null; }).sort(function (a, b) { return a.co === b.co ? b.rev - a.rev : a.co < b.co ? 1 : -1; });
         var omMax = Math.max.apply(null, oils.map(function (r) { var q = P0.get(key(r)); return Math.max(r.m, q && q.m || 0); }).concat([0.1])) * 1.1;
-        var oilMargins = oils.map(function (r, i) {
+        var oilMargins = oils.map(function (r) {
           var q = P0.get(key(r)), pm = q && q.m != null ? q.m : null, d = pm == null ? 0 : r.m - pm;
           return { co: r.co, name: r.unit, chip: chip(r.co), sep: pm == null ? '–' : pm.toFixed(2), oct: r.m.toFixed(2),
             valStyle: NUM + 'font-size: 14px; font-weight: 500; color: ' + (d < -0.05 ? 'var(--down)' : d > 0.05 ? 'var(--up)' : 'var(--ink)'),
-            sepBar: 'height: 100%; width: ' + ((pm || 0) / omMax * 100).toFixed(1) + '%; background: var(--bar2); border-radius: 999px',
-            octBar: 'height: 100%; width: ' + (r.m / omMax * 100).toFixed(1) + '%; background: ' + (d < -0.05 ? 'var(--down)' : 'var(--brand)') + '; border-radius: 999px' };
+            sepBar: 'height: 100%; width: ' + Math.max(0, (pm || 0) / omMax * 100).toFixed(1) + '%; background: var(--bar2); border-radius: 999px',
+            octBar: 'height: 100%; width: ' + Math.max(0, r.m / omMax * 100).toFixed(1) + '%; background: ' + (d < -0.05 ? 'var(--down)' : 'var(--brand)') + '; border-radius: 999px' };
         });
-        var worst = oilMargins.map(function (o, i) { return { o: o, d: o.sep === '–' ? 0 : +o.oct - +o.sep }; }).sort(function (a, b) { return a.d - b.d; })[0];
-        var omNote = !oilMargins.length ? 'ไม่มีสถานีน้ำมันในตัวกรอง' : worst && worst.d < -0.05 ? 'กำไรต่อลิตรลดลงมากที่สุด: ' + worst.o.co + ' ' + worst.o.name + ' ' + worst.o.sep + ' → ' + worst.o.oct + ' บาท/ลิตร' : 'กำไรต่อลิตรของสถานีน้ำมันทรงตัวเมื่อเทียบเดือนก่อน';
+        var worst = oilMargins.map(function (o) { return { o: o, d: o.sep === '–' ? 0 : +o.oct - +o.sep }; }).sort(function (a, b) { return a.d - b.d; })[0];
+        var omNote = !oilMargins.length ? 'ไม่มีสถานีน้ำมันในตัวกรอง' : (worst && worst.d < -0.05 ? 'ลดลงมากที่สุด: ' + worst.o.co + ' ' + worst.o.name + ' ' + worst.o.sep + ' → ' + worst.o.oct + ' บาท/ลิตร' : 'ไม่มีสถานีที่ลดลงจากเดือนก่อน') + ' · คำนวณจาก (บัญชีขาย − ต้นทุนสินค้า) ÷ ลิตรในใบขาย · การปรับต้นทุนหรือสต็อกข้ามเดือนทำให้ค่ารายเดือนแกว่ง';
+        /* ค่าปกติของแต่ละหน่วย (มัธยฐานของเดือนอื่น) ใช้ติดธงเดือนที่ต้นทุนน่าสงสัย */
+        var usual = function (r) { var v = all.filter(function (x) { return key(x) === key(r) && x.m != null && x.month !== r.month; }).map(function (x) { return x.m; }).sort(function (a, b) { return a - b; }); return v.length >= 3 ? v[Math.floor(v.length / 2)] : null; };
         /* ตารางรายสถานี */
-        var fmtI = function (v) { return v ? S.fmt(v) : '–'; };
+        var fmtI = function (v) { return Math.abs(v) >= 0.5 ? (v < 0 ? '−' : '') + S.fmt(Math.abs(v)) : '–'; };
         var cmax = Math.max.apply(null, cur.map(function (r) { return Math.abs(r.contrib); }).concat([1]));
-        var noSal = [];
+        var noSal = [], odd = [];
         var rows = cur.slice().sort(function (a, b) { return b.contrib - a.contrib; }).map(function (r) {
-          var q = P0.get(key(r)), pm = q && q.m != null ? q.m : null, dl = r.m != null && pm != null ? r.m - pm : 0, c = r.contrib;
-          if (!r.sal && (r.kind === 'lpg' || r.kind === 'oil')) noSal.push(r.unit);
+          var q = P0.get(key(r)), pm = q && q.m != null ? q.m : null, dl = r.m != null && pm != null ? r.m - pm : 0, c = r.contrib, us = r.m == null ? null : usual(r), od = us && Math.abs(r.m / us - 1) > 0.4;
+          var need = r.kind === 'lpg' || r.kind === 'oil';
+          if (need && !(r.co === 'TWP') && Math.abs(r.salary) < 1) noSal.push(r.unit);
+          if (od) odd.push(r.unit + ' ' + r.m.toFixed(2) + ' (ปกติ ' + us.toFixed(2) + ')');
           var w = (Math.abs(c) / cmax * 100).toFixed(1) + '%';
-          return { co: r.co, chip: chip(r.co), name: r.unit, kindLabel: KIND[r.kind], rev: fmtI(r.rev), gp: fmtI(r.gp), revV: r.rev || 0, gpV: r.gp || 0, cV: c, cpV: q ? q.contrib : null, trV: r.tr, rentV: r.rent, opexV: r.opex, salV: r.sal, mV: r.m,
-            m: r.m == null ? '–' : r.m.toFixed(2) + (pm == null ? '' : dl >= 0 ? ' ▲' : ' ▼'),
-            mStyle: 'color: ' + (r.m == null ? 'var(--muted)' : dl < -0.05 ? 'var(--down)' : dl > 0.05 ? 'var(--up)' : 'var(--ink)'),
-            tr: fmtI(r.tr), rent: fmtI(r.rent), opex: fmtI(r.opex), sal: r.sal ? S.fmt(r.sal) : (r.kind === 'lpg' || r.kind === 'oil' ? 'ยังไม่บันทึก' : '–'),
-            salStyle: !r.sal && (r.kind === 'lpg' || r.kind === 'oil') ? 'color: var(--down); font-size: 12px' : '',
+          return { r: r, co: r.co, chip: chip(r.co), name: r.unit, kindLabel: KIND[r.kind], rev: fmtI(r.rev), gp: fmtI(r.gp), cpV: q ? q.contrib : null,
+            m: r.m == null ? '–' : r.m.toFixed(2) + (pm == null ? '' : dl >= 0 ? ' ▲' : ' ▼') + (od ? ' ⚠' : ''),
+            mStyle: 'color: ' + (r.m == null ? 'var(--muted)' : od ? '#B54708; font-weight: 600' : dl < -0.05 ? 'var(--down)' : dl > 0.05 ? 'var(--up)' : 'var(--ink)'),
+            sal: need && noSal.indexOf(r.unit) >= 0 ? 'ยังไม่บันทึก' : fmtI(r.salary), salStyle: need && noSal.indexOf(r.unit) >= 0 ? 'color: var(--down); font-size: 12px' : '',
+            rent: fmtI(r.rent), sell: fmtI(r.sell), opex: fmtI(r.opex),
             posBar: c > 0 ? 'height: 100%; width: ' + w + '; background: var(--up); border-radius: 0 999px 999px 0' : 'display: none',
             negBar: c < 0 ? 'height: 100%; width: ' + w + '; background: var(--down); border-radius: 999px 0 0 999px' : 'display: none',
             c: (c < 0 ? '−' : '') + S.fmt(Math.abs(c)), cStyle: NUM + 'font-weight: 500; text-align: right; color: ' + (c < 0 ? 'var(--down)' : 'var(--ink)'),
             cSep: q ? (q.contrib < 0 ? '−' : '') + S.fmt(Math.abs(q.contrib)) : '–' };
         });
-        var exportStations = function () { S.csv('STAR_กำไรรายสถานี_' + mo + '.csv', ['บริษัท', 'สถานี/หน่วย', 'ประเภท', 'ยอดขาย', 'กำไรขั้นต้น', 'บาท/หน่วย', 'ขนส่ง', 'ค่าเช่าที่ดิน', 'ค่าใช้จ่ายอื่น', 'เงินเดือน', 'กำไรส่วนเกิน', 'กำไรส่วนเกินเดือนก่อน'],
-          rows.map(function (r) { return [r.co, r.name, r.kindLabel, r.revV.toFixed(2), r.gpV.toFixed(2), r.mV == null ? '' : r.mV.toFixed(4), r.trV.toFixed(2), r.rentV.toFixed(2), r.opexV.toFixed(2), r.salV.toFixed(2), r.cV.toFixed(2), r.cpV == null ? '' : r.cpV.toFixed(2)]; })); };
-        return Object.assign({}, th, { kpis: kpis, bridge: bridge, oilMargins: oilMargins, rows: rows, decisions: (super.renderVals() || {}).decisions || [], exportStations: exportStations,
-          hdr: mLabel(mo) + (mp ? ' เทียบ ' + mLabel(mp) : '') + ' · ' + (SS.plCo || 'STG และ STP') + (SS.plKind ? ' · ' + KIND_F[SS.plKind] : '') + ' · กำไรส่วนเกินก่อนค่าเสื่อมราคา',
+        var exportStations = function () { S.csv('STAR_กำไรรายสถานี_' + mo + '.csv', ['บริษัท', 'แผนก', 'สถานี/หน่วย', 'ประเภท', 'รายได้', 'ต้นทุนขาย', 'กำไรขั้นต้น', 'ปริมาณ', 'กำไรขั้นต้น/หน่วย', 'เงินเดือน', 'ค่าเช่า', 'ส่งเสริมการขายและขนส่ง', 'ค่าใช้จ่ายอื่น', 'กำไรส่วนเกิน', 'กำไรส่วนเกินเดือนก่อน', 'ค่าเสื่อม/ตัดจำหน่าย'],
+          rows.map(function (x) { var r = x.r; return [r.co, r.dept, r.unit, KIND[r.kind], r.rev.toFixed(2), r.cogs.toFixed(2), r.gp.toFixed(2), r.qty ? r.qty.toFixed(2) : '', r.m == null ? '' : r.m.toFixed(4), r.salary.toFixed(2), r.rent.toFixed(2), r.sell.toFixed(2), r.opex.toFixed(2), r.contrib.toFixed(2), x.cpV == null ? '' : x.cpV.toFixed(2), r.dep.toFixed(2)]; })); };
+        return Object.assign({}, th, { kpis: kpis, bridge: bridge, oilMargins: oilMargins, rows: rows, decisions: (S.data.strat || {}).decisions || [], exportStations: exportStations, str: strat('Profit'),
+          bridgeSub: (SS.plCo || 'STG + STP + TWP') + ' · ล้านบาท' + (gp > 0 ? ' · ค่าใช้จ่ายสถานีใช้ไป ' + S.fmt((gp - con) / gp * 100, 0) + '% ของกำไรขั้นต้น' : ''),
+          hdr: mLabel(mo) + (mp ? ' เทียบ ' + mLabel(mp) : '') + ' · ' + (SS.plCo || 'STG STP และ TWP') + (SS.plKind ? ' · ' + KIND_F[SS.plKind] : '') + ' · ก่อนค่าเสื่อมราคา ดอกเบี้ย และภาษี' + (D.flags[mo] ? ' · ⚠ ผลเบื้องต้น' : ''),
           mLbl: mLabel(mo), omHint: 'บาท/ลิตร · แถบบาง = ' + (mp ? mLabel(mp) : '–') + ' · แถบหนา = ' + mLabel(mo), omNote: omNote, prevTh: mp ? S.TH_M[+mp.split('-')[1] - 1] : 'เดือนก่อน',
-          salNote: noSal.length ? ' · เงินเดือน ' + mLabel(mo) + ' ของ ' + noSal.join(', ') + ' ยังไม่ถูกบันทึก' : '',
-          pt: { stamp: 'ข้อมูลจริงจาก TRCloud · P&L ' + months.map(mLabel).join(', ') } });
+          salNote: (odd.length ? ' · ⚠ กำไรขั้นต้นต่อหน่วยผิดจากปกติเกิน 40% (ดูสาเหตุใน "เรื่องที่ควรตรวจสอบ" ด้านล่าง): ' + odd.join(', ') : '') + (noSal.length ? ' · เงินเดือน ' + mLabel(mo) + ' ของ ' + noSal.join(', ') + ' ไม่มีในแผนกนี้ (อาจลงไว้แผนกอื่น)' : ''),
+          pt: { stamp: 'ข้อมูลจาก TRCloud (งบกำไรขาดทุนแยกแผนก) · ' + (months.length ? mLabel(months[0]) + '–' + mLabel(months[months.length - 1]) : '') } });
       }
     };
   };
@@ -637,7 +672,7 @@ window.STAR_PAGES = (function () {
           trackStyle: 'display: flex; height: 28px; border-radius: 3px; overflow: hidden; width: ' + Math.max(1, Math.abs(a.tot) / agMax * 100).toFixed(1) + '%; animation-delay: ' + (0.2 + i * 0.12) + 's',
           segs: a.b.map(function (v, j) { return { tip: BUCKETS[j] + ' ' + S.fmt(v) + ' บาท', style: 'height: 100%; flex: ' + Math.max(v, 0) + ' 0 0; background: ' + B_COLOR[j] }; }) }; });
         /* ลูกหนี้ค้าส่ง × แนวโน้มการซื้อ (เดือนล่าสุดที่ครบเทียบเดือนก่อน) */
-        var lm = S.dayDate(S.MAXDAY), y = lm.getUTCFullYear(), m = lm.getUTCMonth() - 1, r1 = S.monthRange(y, m), r0 = S.monthRange(y, m - 1);
+        var r1 = S.lastFullMonth(), y = S.dayDate(r1[0]).getUTCFullYear(), m = S.dayDate(r1[0]).getUTCMonth(), r0 = S.monthRange(y, m - 1);
         var buy = new Map(); S.L.forEach(function (l) { if (l[14] !== 1 || !S.P[l[3]].include) return; var code = S.K[l[10]][0], b = buy.get(code) || [0, 0, -1];
           if (l[0] >= r1[0] && l[0] <= r1[1]) b[0] += l[7]; if (l[0] >= r0[0] && l[0] <= r0[1]) b[1] += l[7]; b[2] = Math.max(b[2], l[0]); buy.set(code, b); });
         var wsC = new Map(); wsAr.forEach(function (d) { var c = wsC.get(d[2]) || { code: d[2], name: d[3], tot: 0, nd: 0, od: 0, old: 0, mx: 0, n: 0 }; c.tot += d[6]; c.n++; c.mx = Math.max(c.mx, d[7]);
@@ -645,8 +680,10 @@ window.STAR_PAGES = (function () {
         var trColor = { d: ['var(--downbg)', 'var(--down)'], u: ['var(--upbg)', 'var(--up)'], n: ['var(--tint)', 'var(--muted)'], x: ['var(--down)', '#FFFFFF'] };
         var ws = Array.from(wsC.values()).sort(function (a, b) { return b.tot - a.tot; }).map(function (c) {
           var b = buy.get(c.code), t;
-          if (!b) t = ['ไม่มีการซื้อปีนี้', 'x']; else if (!b[0] && !b[1]) t = ['หยุดซื้อตั้งแต่ ' + S.TH_M[S.dayDate(b[2]).getUTCMonth()], 'x'];
-          else if (!b[1]) t = ['ซื้อเพิ่ม (ใหม่)', 'u']; else { var ch = (b[0] - b[1]) / b[1] * 100; t = Math.abs(ch) < 10 ? ['คงที่', 'n'] : ch > 0 ? ['ซื้อเพิ่ม +' + S.fmt(ch, 1) + '%', 'u'] : ['ซื้อลดลง −' + S.fmt(-ch, 1) + '%', 'd']; }
+          if (!b) t = ['ไม่มีการซื้อตั้งแต่ ' + S.thDate(0), 'x'];
+          else if (b[0] <= 0 && b[2] > r1[1]) t = ['กลับมาซื้อ ' + S.TH_M[S.dayDate(b[2]).getUTCMonth()], 'u'];          // เดือนเต็มล่าสุดไม่ซื้อ แต่เดือนนี้ซื้อแล้ว
+          else if (b[0] <= 0) t = ['ซื้อล่าสุด ' + S.thMonth(S.dayDate(b[2]).getUTCFullYear(), S.dayDate(b[2]).getUTCMonth()), 'x'];
+          else if (b[1] <= 0) t = ['กลับมาซื้อ/ลูกค้าใหม่', 'u']; else { var ch = (b[0] - b[1]) / b[1] * 100; t = Math.abs(ch) < 10 ? ['คงที่', 'n'] : ch > 0 ? ['ซื้อเพิ่ม +' + S.fmt(ch, 1) + '%', 'u'] : ['ซื้อลดลง −' + S.fmt(-ch, 1) + '%', 'd']; }
           return { code: c.code, name: c.name, docs: c.n, trend: t[0], totV: c.tot, odV: c.od + c.old, mxV: c.mx,
             trStyle: 'font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 999px; white-space: nowrap; background: ' + trColor[t[1]][0] + '; color: ' + trColor[t[1]][1],
             total: S.fmt(c.tot), nd: c.nd ? S.fmt(c.nd) : '–', od: c.od + c.old ? S.fmt(c.od + c.old) : '–', odStyle: c.od + c.old ? 'color: var(--down); font-weight: 500' : 'color: var(--muted)',
@@ -667,6 +704,7 @@ window.STAR_PAGES = (function () {
           return { co: c.co, chip: chip(c.co), name: c.name, totV: c.tot, avgV: avg, oldV: c.old, total: S.fmt(c.tot), docs: c.n, oldest: S.thDate(c.first), age: S.fmt(avg, 1),
             ageStyle: avg > 7 ? 'color: var(--down); font-weight: 600' : avg > 3 ? 'color: #B45309; font-weight: 500' : 'color: var(--muted)', old: c.old ? S.fmt(c.old) : '–', oldStyle: c.old ? 'color: var(--down); font-weight: 500' : 'color: var(--muted)' }; });
         var asofTh = S.thDate(S.dayOf(W.asof || S.iso(S.MAXDAY)));
+        var sumAll = function (side, posK) { return sum(W.docs.filter(function (d) { return d[1] === side && (posK == null || isPos(d) === posK); })); };
         var exp = {
           aging: function () { S.csv('STAR_อายุลูกหนี้เจ้าหนี้.csv', ['บริษัท', 'ฝั่ง', 'รหัส', 'คู่ค้า', 'ประเภทคู่ค้า', 'เลขเอกสาร', 'วันที่เอกสาร', 'ครบกำหนด', 'เกินกำหนด (วัน)', 'ช่วงอายุ', 'ยอดคงค้าง'], docs.filter(function (d) { return (d[1] === 'AR' && showAR) || (d[1] === 'AP' && showAP); }).map(function (d) { return [d[0], d[1] === 'AR' ? 'ลูกหนี้' : 'เจ้าหนี้', d[2], d[3], d[4], d[8], d[9], d[5], d[7], BUCKETS[bucketOf(d[7])], d[6].toFixed(2)]; })); },
           ws: function () { S.csv('STAR_ลูกหนี้ค้าส่ง.csv', ['รหัส', 'ลูกค้า', 'เอกสาร', 'แนวโน้มการซื้อ', 'ยอดค้างรวม', 'เกินกำหนด', 'เกินนานสุด (วัน)'], ws.map(function (w) { return [w.code, w.name, w.docs, w.trend, w.totV.toFixed(2), w.odV.toFixed(2), w.mxV]; })); },
@@ -674,10 +712,10 @@ window.STAR_PAGES = (function () {
           ap: function () { S.csv('STAR_เจ้าหนี้รายสำคัญ.csv', ['บริษัท', 'เจ้าหนี้', 'กลุ่ม', 'ยอดค้าง', 'เกินกำหนด', 'เกินนานสุด (วัน)'], apRows.map(function (r) { return [r.co, r.name, r.tag, r.totV.toFixed(2), r.odV.toFixed(2), r.mxV]; })); }
         };
         return Object.assign({}, th, { kpis: kpis, legend: legend, aging: aging, ws: ws, ap: apRows, exp: exp, pos: posRows, showPos: showAR && SS.cashKind !== 'trade' && posRows.length > 0,
-          posNote: 'ยอดขายรายวันที่บันทึกเป็นลูกหนี้ในชื่อลูกค้าเงินสด/บัตร/แพลตฟอร์ม ยังไม่มีใบรับเงินมาตัด · ปกติควรตัดภายใน 1–3 วัน · อายุนับจากวันที่เอกสารถึง ' + S.thDate(asofD), decisions: (super.renderVals() || {}).decisions || [],
+          posNote: 'ยอดขายรายวันที่บันทึกเป็นลูกหนี้ในชื่อลูกค้าเงินสด/บัตร/แพลตฟอร์ม ยังไม่มีใบรับเงินมาตัด · ปกติควรตัดภายใน 1–3 วัน · อายุนับจากวันที่เอกสารถึง ' + S.thDate(asofD), decisions: [],
           hdr: 'ลูกหนี้ค้างรับและเจ้าหนี้ค้างจ่าย ณ ' + asofTh + ' · ' + (SS.cashCo || 'STG STP และ TWP'),
           wsNote: 'STG · ' + S.mb(sum(wsAr)) + ' บาท · แนวโน้มการซื้อ = ' + S.TH_M[m < 0 ? 11 : m] + ' เทียบ ' + S.TH_M[m - 1 < 0 ? 11 : m - 1] + ' · ลูกค้าที่ซื้อลดลงแต่ยังมียอดค้าง ควรติดตามก่อน',
-          asofTh: asofTh, pt: { stamp: 'ข้อมูลจริงจาก TRCloud · ยอดคงค้าง ณ ' + asofTh } });
+          asofTh: asofTh, str: strat('Cash', [strRow('ลูกหนี้การค้าคงค้าง (ล้านบาท)', S.fmt(sumAll('AR', false) / 1e6, 2), 'ณ ' + asofTh), strRow('หน้าสถานีรอตัดรับเงิน (ล้านบาท)', S.fmt(sumAll('AR', true) / 1e6, 2), 'ณ ' + asofTh), strRow('เจ้าหนี้คงค้าง (ล้านบาท)', S.fmt(sumAll('AP', null) / 1e6, 2), 'ณ ' + asofTh)]), pt: { stamp: 'ข้อมูลจริงจาก TRCloud · ยอดคงค้าง ณ ' + asofTh } });
       }
     };
   };
@@ -711,7 +749,10 @@ window.STAR_PAGES = (function () {
     if (typeof b !== 'number' || b < a || b > M.lastDay) b = M.lastDay;
     return { M: M, a: a, b: b, d1: a - M.first + 1, d2: b - M.first + 1, full: a === M.first && b === M.lastDay };
   }
+  /* แถวสาขา ค้าส่ง และข้อสังเกต มาจาก data/ops.json (scripts/build_monthly.py) แทนข้อความในไฟล์ดีไซน์ */
   window.STAR_OPS_DAYS = function (D) {
+    var O = S.data.ops || {};
+    if (O.rows) D = Object.assign({}, D, { rows: O.rows, ams: O.ams, ins: O.ins, act: O.act, ws: O.ws });
     var R = opsRange();
     window.STAR_OPS_PARTIAL = !!(R && !R.full);
     window.STAR_OPS_DROPPED = 0;
@@ -755,7 +796,7 @@ window.STAR_PAGES = (function () {
           { label: 'สถานะเทียบเป้า', options: function () { return [['', 'ทุกสถานะ'], ['risk', 'ต่ำกว่า 90% ของเป้า'], ['watch', '90–99% ของเป้า'], ['ok', 'ถึงเป้าแล้ว (≥100%)']]; }, get: function () { return SS.opsStatus; }, set: function (v) { SS.opsStatus = v; } }])],
           reset: function () { SS.opsCo = SS.opsKind = SS.opsStatus = ''; if (M) { SS.opsFrom = M.first; SS.opsTo = M.lastDay; } },
           note: function () {
-            var r = opsRange(), base = 'ใช้ร่วมกับปุ่มเลือกผู้จัดการเขตด้านล่าง · เป้าและ AM จากไฟล์ Operation · ยอด MTD จาก TRCloud ถึง 12 พ.ย. (บางสาขาใช้ตัวเลข Excel 8 พ.ย.) · ถ้าไม่พบสาขาตามตัวกรอง จะแสดงทุกสาขาของผู้จัดการเขตนั้น';
+            var r = opsRange(), base = 'ใช้ร่วมกับปุ่มเลือกผู้จัดการเขตด้านล่าง · เป้าและ AM จากไฟล์ Operation · ยอดจริงจาก TRCloud ทั้งเดือน' + ((S.data.ops || {}).nodata || []).map(function (n, i) { return (i ? ', ' : ' · ไม่รวม (ไม่มียอดจริงใน TRCloud): ') + n; }).join('') + ' · ถ้าไม่พบสาขาตามตัวกรอง จะแสดงทุกสาขาของผู้จัดการเขตนั้น';
             if (!r) return base;
             var span = 'ช่วงวันที่เลือกได้เฉพาะใน ' + r.M.label + ' (' + S.thDate(r.M.first) + ' – ' + S.thDate(r.M.lastDay) + ') เท่าที่ไฟล์ Operation มียอดรายวัน';
             if (r.full) return span + ' · ' + base;
@@ -764,6 +805,20 @@ window.STAR_PAGES = (function () {
               + (drop ? ' · ไม่รวม ' + drop + ' สาขาที่มีแต่ยอดสะสมจาก Excel (แยกตามวันไม่ได้)' : '')
               + ' · MoM/YoY และการ์ดข้อสังเกต/คำแนะนำใช้ฐานทั้งเดือน จึงไม่เปลี่ยนตามช่วงวัน · ' + base;
           } };
+      }
+      renderVals() {
+        var v = super.renderVals(), O = S.data.ops || {}, W = O.ws || [], n = W.length, r = opsRange(), mx = Math.max.apply(null, W.map(function (w) { return w[1]; }).concat([1]));
+        var lab = function (ym) { return S.TH_M[+ym.slice(5, 7) - 1]; }, a = W[n - 1], b = W[n - 2];
+        v.wsBars = W.map(function (w, i) { return { m: lab(w[0]), v: w[1] > 0 ? S.fmt(w[1] / 1000) + 'k' : '0', style: 'width: 100%; max-width: 44px; border-radius: 3px 3px 0 0; height: ' + Math.max(2, w[1] / mx * 130).toFixed(1) + 'px; background: ' + (i === n - 1 ? 'var(--hero)' : 'var(--sand)') }; });
+        v.ops = { title: 'Operation · ผลงานเทียบเป้า ' + (r ? r.M.label : ''), closed: O.closed ? 'ปิดเดือนแล้ว' : 'คาดการณ์',
+          boardNote: '% ยอดจริงเทียบเป้า ถ่วงตามยอดเงินเป้า · เส้นตั้ง = 100% · กดชื่อเพื่อดูรายสาขา',
+          rowNote: 'แถบ = % ยอดจริงเทียบเป้า (เส้นตั้ง = 100%) · MoM = ' + O.label + ' เทียบ ' + O.prevLabel + ' ทั้งเดือน · YoY = เทียบ ' + O.lyLabel + ' · กราฟเล็ก = ยอดรายวัน เส้นประ = เป้าต่อวัน',
+          wsNote: 'ปริมาณขายรายเดือน (กก.)' + (b ? ' · ' + lab(a[0]) + ' เทียบ ' + lab(b[0]) + ' (MoM) ' + S.pct(a[1], b[1]) : '') + ' · ยังไม่มีฐานปีก่อน',
+          wsBox: a ? 'เดือน ' + O.label + ' ขาย ' + S.fmt(a[1]) + ' กก. ให้ลูกค้า ' + a[3] + ' ราย' + (b ? ' (เดือนก่อน ' + S.fmt(b[1]) + ' กก. · ' + b[3] + ' ราย)' : '') + ' · ' + lab(W[0][0]) + ' ขาย ' + S.fmt(W[0][1]) + ' กก. ' + W[0][3] + ' ราย' : '',
+          foot: 'เป้าและการแบ่งเขต AM จากไฟล์ Operation (ชีตเป้าเดือน ' + O.label + ') · ยอดจริงจาก TRCloud ทั้งเดือน: น้ำมันและ LPG เป็นลิตร, Café Amazon เป็นบาทรวม VAT · YoY ใช้ฐานปี 2568 จากไฟล์ Operation (LPG ทุกสาขา และน้ำมัน STP)' + ((O.nodata || []).length ? ' · ไม่รวม ' + O.nodata.join(', ') + ' เพราะ TRCloud ไม่มียอดขายจริงของหน่วยเหล่านี้' : ''),
+          stamp: 'ข้อมูลจริงจาก TRCloud ถึง ' + S.thDate(S.dayOf(O.asof || S.iso(S.MAXDAY))) + ' · เป้าจากไฟล์ Operation', fixed: 'คำนวณจากยอดทั้งเดือน ' + O.label + ' ตามผู้จัดการเขตที่เลือก' };
+        if (v.kpis && r && r.full && O.closed) { v.kpis[0].label = 'ยอดจริงเทียบเป้า'; v.kpis[0].sub = v.kpis[0].sub.replace('คาดว่าถึงเป้า', 'ถึงเป้าแล้ว'); v.kpis[1].label = 'ยอดขายจริง / เป้า (ล้านบาท ถ่วงตามเป้า)'; }
+        return v;
       }
     };
   };
@@ -1100,23 +1155,23 @@ window.STAR_PAGES = (function () {
         var th = this.__theme(), base = super.renderVals() || {};
         var end = S.MAXDAY, start = Math.max(0, end - 29);
         var rows = S.U.map(function (u, i) {
-          var last = S.unitLast[i], days = S.unitDaysIn(i, start, end);
+          var last = S.unitLast[i], days = S.unitDaysIn(i, start, end), miss = S.unitGaps(i, start, end).filter(function (d) { return d <= last; }).length;
           var st, sty;
           if (last < 0) { st = 'ไม่พบรายการ'; sty = PILL_NA; }
-          else if (last >= end - 1) { st = 'เป็นปัจจุบัน'; sty = PILL_OK; }
+          else if (last >= end - 1) { st = miss ? 'ขาด ' + miss + ' วัน' : 'เป็นปัจจุบัน'; sty = miss ? PILL_BAD : PILL_OK; }
           else if (last >= end - 4) { st = 'ช้า ' + (end - last) + ' วัน'; sty = PILL_WAIT; }
           else { st = 'ค้าง ' + (end - last) + ' วัน'; sty = PILL_BAD; }
           return { co: u.company, unit: S.unitLabel(u), src: u.expected_source || 'ไม่ระบุ',
             last: last < 0 ? '–' : S.thDate(last), days: last < 0 ? '–' : days + ' / 30', status: st, stStyle: sty,
-            _lag: last < 0 ? 999 : end - last, _days: days };
-        }).sort(function (a, b) { return b._lag - a._lag || a.co.localeCompare(b.co); });
-        var nOk = rows.filter(function (r) { return r._lag <= 1; }).length;
-        var nLate = rows.filter(function (r) { return r._lag > 1 && r._lag < 900; }).length;
+            _lag: last < 0 ? 999 : end - last, _miss: miss, _days: days };
+        }).sort(function (a, b) { return b._lag - a._lag || b._miss - a._miss || a.co.localeCompare(b.co); });
+        var nOk = rows.filter(function (r) { return r._lag <= 1 && !r._miss; }).length;
+        var nLate = rows.filter(function (r) { return r._lag < 900 && (r._lag > 1 || r._miss); }).length;
         var nNone = rows.filter(function (r) { return r._lag >= 900; }).length;
         var cov = {
           sub: 'นับจากเอกสารขายจริงในชุดข้อมูล · เอกสารล่าสุดของทั้งกลุ่ม ' + S.thDate(end) + ' · หน้าต่างที่ใช้ตรวจ ' + S.thDate(start) + '–' + S.thDate(end),
           caveat: 'ไม่มีเอกสารไม่เท่ากับยอดขายเป็นศูนย์ และข้อมูลยังไม่ครบไม่เท่ากับยอดขายลดจริง — สาขาที่ขึ้นว่า "ค้าง" ให้ตรวจการลงยอดก่อนนำไปเทียบเป้าหรือเทียบเดือน',
-          sum: [{ label: 'หน่วยที่เป็นปัจจุบัน', value: nOk + ' / ' + rows.length, color: '#6DC24D', note: 'มีเอกสารภายใน 1 วันล่าสุด' },
+          sum: [{ label: 'หน่วยที่เป็นปัจจุบัน', value: nOk + ' / ' + rows.length, color: '#6DC24D', note: 'มีเอกสารภายใน 1 วันล่าสุดและไม่ขาดวัน' },
                 { label: 'หน่วยที่ลงยอดช้า', value: String(nLate), color: '#F5B82E', note: 'มีเอกสารแล้วแต่ไม่ถึงวันล่าสุด' },
                 { label: 'หน่วยที่ไม่พบรายการ', value: String(nNone), color: '#C49A76', note: 'อยู่ในทะเบียนสาขาแต่ยังไม่มีเอกสารในชุดนี้' }],
           rows: rows,
@@ -1127,15 +1182,15 @@ window.STAR_PAGES = (function () {
           stStyle: s === 'ใช้ได้แล้ว' ? PILL_OK : s === 'รอยืนยัน' ? PILL_WAIT : s === 'ไม่เหมาะกับบริบท' ? PILL_NA : PILL_BAD }; };
         var ready = [
           R('Executive', 'Revenue (ยอดขายก่อน VAT หักใบลดหนี้)', 'ใช้ได้แล้ว', 'IV3 + CN3 รายบรรทัดของทั้งสามบริษัท · กันเอกสารซ้ำด้วย บริษัท+รายงาน+item_id'),
-          R('Executive', 'Profit', 'รอยืนยัน', 'มีกำไรรายสถานีจากไฟล์ P&L (ก.ย.–ต.ค. 2569) เฉพาะ STG/STP · API งบกำไรขาดทุนยังติดแพ็กเกจ Datawarehouse · ต้นทุนในรายงานขายบางบรรทัดเป็นศูนย์ จึงไม่ใช้เป็นกำไรจริง'),
+          R('Executive', 'Profit (EBITDA / กำไรสุทธิ)', 'ใช้ได้แล้ว', 'หน้าการเงินใช้งบทดลอง TRCloud รายเดือนทั้งสามบริษัท · เดือนที่บัญชียังไม่ปิดงวดติดป้าย "เบื้องต้น"'),
           R('Executive', 'Cash / Cash Flow', 'รอข้อมูล', 'รายงาน Bank Statement ไม่คืนรายการในช่วงที่ตรวจ · ยอดขายเงินสดไม่ใช่เงินสดคงเหลือ และยอดทะเบียนธนาคารไม่ใช่เงินพร้อมใช้'),
           R('Executive', 'Pipeline', 'รอข้อมูล', 'ไม่พบเอกสาร lead ใน connection ที่ตรวจ · SO อย่างเดียวไม่ใช่ pipeline'),
           R('Executive', 'New Customers', 'รอยืนยัน', 'ต้องตกลงนิยามก่อน — บัญชีเงินสดรวมไม่ใช่ลูกค้าหนึ่งราย และลูกค้าที่เพิ่งปรากฏในชุดข้อมูลอาจไม่ใช่ลูกค้าใหม่จริง'),
           R('Sales', 'ยอดขาย ปริมาณ ราคาเฉลี่ย และ mix', 'ใช้ได้แล้ว', 'แยกน้ำมัน LPG NGV Non-Oil และค้าปลีก/ค้าส่ง · ปริมาณรวมเฉพาะบรรทัดที่หน่วยตรงกับกฎสินค้า'),
           R('Sales', 'MoM', 'ใช้ได้แล้ว', 'เทียบช่วงยาวเท่ากันก่อนหน้า และเตือนเมื่อช่วงที่เลือกยังไม่จบเดือน'),
-          R('Sales', 'YoY', 'รอข้อมูล', 'ปี 2568 ใน TRCloud มีเฉพาะรายการยกยอดลูกหนี้ · ที่ใช้ได้ตอนนี้คือ LPG หน้าร้านและน้ำมัน STP จากไฟล์ Excel เท่านั้น'),
+          R('Sales', 'YoY', 'รอข้อมูล', 'ปี 2568 ใน TRCloud มีเฉพาะรายการยกยอดลูกหนี้ · ที่ใช้ได้ตอนนี้คือปริมาณ LPG หน้าร้านและน้ำมัน STP จากไฟล์ Operation และงบการเงิน TWP จาก Express'),
           R('Sales', 'Win Rate · Sales Cycle', 'รอข้อมูล', 'ต้องมี stage history, Won/Lost, วันที่เริ่ม–ปิด มูลค่า และผู้รับผิดชอบ'),
-          R('Finance', 'Gross Profit / Gross Margin รายสถานี', 'รอยืนยัน', 'จากไฟล์ P&L รายสถานี ก.ย.–ต.ค. 2569 (STG/STP) · ยังไม่ครอบคลุม TWP และยังไม่กระทบยอดกับบัญชีทุกเดือน'),
+          R('Finance', 'Gross Profit / กำไรส่วนเกินรายสถานี', 'ใช้ได้แล้ว', 'งบกำไรขาดทุนแยกแผนกจาก TRCloud ทุกเดือน ทั้งสามบริษัท · ผลรวมกระทบยอดกับหน้าการเงินแล้ว · ต้นทุนที่ลงโดยไม่ระบุสถานีแสดงแยกไว้'),
           R('Finance', 'ลูกหนี้ค้าส่งและอายุหนี้', 'ใช้ได้แล้ว', 'get_receivable_due รายเอกสาร · แยกลูกหนี้ค้าส่งออกจากยอดรอ settlement'),
           R('Finance', 'เจ้าหนี้และกำหนดจ่าย', 'ใช้ได้แล้ว', 'get_payable_due รายเอกสาร'),
           R('Finance', 'Cash Flow ตามฐานรับจ่ายจริง', 'รอข้อมูล', 'ต้องมี statement ธนาคารและการแยกโอนภายในกลุ่มออกก่อน'),
@@ -1144,7 +1199,7 @@ window.STAR_PAGES = (function () {
           R('Strategic', 'Same-store growth', 'ใช้ได้แล้ว', 'เทียบเฉพาะหน่วยธุรกิจที่มีเอกสารทั้งสองช่วง · ยังไม่รวมวันเปิด–ปิดสาขาเพราะทะเบียนยังไม่มีวันที่'),
           R('Strategic', 'Market Segment', 'รอข้อมูล', 'ยังไม่มีทะเบียนกลุ่มลูกค้า/พื้นที่ที่ยืนยัน'),
           R('Strategic', 'Customer Lifetime Value', 'ไม่เหมาะกับบริบท', 'ยังไม่มีนิยามอายุลูกค้าและต้นทุนต่อลูกค้า · ยอดซื้อสะสมไม่ใช่ CLV'),
-          R('ผลงานเทียบเป้า', 'เป้า ผลจริง Achievement รายสาขา/AM', 'ใช้ได้แล้ว', 'เป้าและการแบ่งเขตจากไฟล์ Operation · ยอด MTD จาก TRCloud (บางสาขาใช้ตัวเลข Excel)'),
+          R('ผลงานเทียบเป้า', 'เป้า ผลจริง Achievement รายสาขา/AM', 'ใช้ได้แล้ว', 'เป้าและการแบ่งเขตจากไฟล์ Operation (มีถึงเดือน ' + ((S.data.ops || {}).label || '–') + ') · ยอดจริงจาก TRCloud'),
           R('ผลงานเทียบเป้า', 'คะแนนความเสี่ยงรวม', 'ไม่เหมาะกับบริบท', 'ซ้ำกับงานฝ่ายความเสี่ยง — ใช้สถานะเทียบเป้าและความครบถ้วนของข้อมูลแทน')
         ];
         /* กฎแปลงหน่วย LPG และฐาน VAT — จาก config/lpg_factor.csv (data/lpg.json) */
@@ -1157,7 +1212,21 @@ window.STAR_PAGES = (function () {
             return { scope: sc, period: r.from + ' – ' + (r.to || 'ปัจจุบัน'), factor: S.fmt(r.factor, 2), source: r.source, by: r.by + (r.at ? ' (' + r.at + ')' : '') };
           })
         };
-        return Object.assign(base, th, { cov: cov, ready: ready, lpg: lpg });
+        /* ประเด็นข้อมูล ลูกค้าที่ระบุตัวได้ และยอดเอกสาร — จาก data/strat.json (คำนวณใหม่ทุกครั้งที่อัปเดต) */
+        var D = S.data.strat || { issues: [], customers: [] }, ST = [['ไม่มีข้อมูล', PILL_NA], ['รอตรวจสอบ', PILL_WAIT], ['เรียบร้อย', PILL_OK]];
+        var issues = D.issues.map(function (r, i) { return { n: i + 1, title: r[0], status: ST[r[1]][0], stStyle: ST[r[1]][1], body: r[2], action: r[3], hasAction: !!r[3] && r[1] !== 2, owner: r[4] }; });
+        var own = function (re) { return D.issues.filter(function (r) { return r[1] !== 2 && re.test(r[4]); }).length; };
+        var customers = D.customers.map(function (r) { return { name: r[0], code: r[1], cur: S.mb(r[2]), prev: r[3] ? S.mb(r[3]) : '–', diff: r[3] ? S.diffTxt(r[2], r[3]) : 'ไม่มียอดเดือนก่อน', c: r[2], p: r[3], style: NUM + 'font-weight: 500; color: ' + dcol(r[2] - r[3]) }; });
+        var iss = {
+          sum: 'รอตรวจสอบ ' + D.issues.filter(function (r) { return r[1] === 1; }).length + ' · ไม่มีข้อมูล ' + D.issues.filter(function (r) { return r[1] === 0; }).length + ' · เรียบร้อย ' + D.issues.filter(function (r) { return r[1] === 2; }).length,
+          cust: D.label + ' เทียบ ' + D.prevLabel + ' · ไม่รวมลูกค้าเงินสด บัตร แพลตฟอร์ม และโปรโมชัน · ครอบคลุม ' + S.fmt(D.custShare, 1) + '% ของยอด ' + D.label + ' · 30 อันดับแรก',
+          docHead: 'ทั้งกลุ่ม · ' + D.label, docN: S.fmt(D.nlines), docB: S.fmt(D.ndocs), docV: S.fmt(D.total, 2) };
+        var cnt = { a: D.issues.filter(function (r) { return r[1] !== 2; }).length, b: own(/บัญชี/), c: own(/ไอที/), d: own(/ผู้บริหาร|Operation/) };
+        var exp = {
+          issues: function () { S.csv('STAR_ประเด็นข้อมูล.csv', ['ข้อ', 'ประเด็น', 'สถานะ', 'รายละเอียด', 'ควรทำ', 'ผู้รับผิดชอบ'], issues.map(function (i) { return [i.n, i.title, i.status, i.body, i.action, i.owner]; })); },
+          customers: function () { S.csv('STAR_ลูกค้าที่ระบุตัวได้.csv', ['รหัส', 'ลูกค้า', D.label + ' (บาท)', D.prevLabel + ' (บาท)', 'ผลต่าง'], customers.map(function (c) { return [c.code, c.name, c.c.toFixed(2), c.p.toFixed(2), (c.c - c.p).toFixed(2)]; })); }
+        };
+        return Object.assign(base, th, { cov: cov, ready: ready, lpg: lpg, issues: issues, customers: customers, iss: iss, cnt: cnt, exp: exp });
       }
     };
   };
@@ -1376,6 +1445,7 @@ window.STAR_PAGES = (function () {
     o.gap = !o.startPartial && o.n < o.el;                  // มีวันที่ไม่มียอดขายในช่วง → ข้อมูลอาจไม่ครบ
     o.ttd = o.tg ? o.tg * o.el / dim : null;                // เป้าสะสมถึงวันที่ข้อมูลครบ
     o.fc = o.mtd ? o.g / o.el * dim : o.g;                  // ประมาณการสิ้นเดือน = ค่าเฉลี่ยต่อวัน × จำนวนวันของเดือน (ตาม Forecast_CurrentMonth)
+    o.fcT = o.tg ? o.fc : 0;                                // ประมาณการเฉพาะเดือนที่มีเป้า — ใช้หารเป้าเท่านั้น
     return o;
   }
   /* ยอดช่วงวันที่ 1..k ของเดือน จากข้อมูลรายวัน (ใช้เทียบช่วงวันเดียวกันของเดือนก่อน) */
@@ -1392,12 +1462,12 @@ window.STAR_PAGES = (function () {
     if (list.length === 1) return pbMonth(b, list[0]);
     var xs = list.map(function (m) { return pbMonth(b, m); }).filter(Boolean);
     if (!xs.length) return null;
-    var o = { g: 0, d: 0, v: 0, q: null, b: 0, n: 0, mt: null, mtNull: 0, tg: 0, tgG: 0, ttd: 0, el: 0, dim: 0, fc: 0, mc: null, mtd: false, startPartial: false, gap: false,
+    var o = { g: 0, d: 0, v: 0, q: null, b: 0, n: 0, mt: null, mtNull: 0, tg: 0, tgG: 0, ttd: 0, el: 0, dim: 0, fc: 0, fcT: 0, mc: null, mtd: false, startPartial: false, gap: false,
       ym: list[0] + '..' + list[list.length - 1], nm: xs.length };
     xs.forEach(function (x) {
       o.g += x.g; o.d += x.d || 0; o.v += x.v || 0; if (x.q != null) o.q = (o.q || 0) + x.q; o.b += x.b || 0; o.n += x.n || 0;
       if (x.mt != null) o.mt = (o.mt || 0) + x.mt; o.mtNull += x.mtNull || 0;
-      if (x.tg) { o.tg += x.tg; o.tgG += x.g; o.ttd += x.ttd; }
+      if (x.tg) { o.tg += x.tg; o.tgG += x.g; o.ttd += x.ttd; o.fcT += x.fc; }
       o.el += x.el; o.dim += x.dim; o.fc += x.fc; if (x.mtd) o.mtd = true; if (x.gap) o.gap = true; if (x.startPartial) o.startPartial = true;
     });
     if (!o.tg) { o.tg = null; o.ttd = null; }
@@ -1494,7 +1564,7 @@ window.STAR_PAGES = (function () {
         var G = pbSum(C, 'g'), Dc = pbSum(C, 'd'), V = pbSum(C, 'v'), Bl = pbSum(C, 'b');
         var tgt = live.filter(function (r) { return r.c.tg; });
         var gT = pbSum(tgt.map(function (r) { return r.c; }), 'tgG'), T = pbSum(tgt.map(function (r) { return r.c; }), 'tg'), TTD = pbSum(tgt.map(function (r) { return r.c; }), 'ttd');
-        var FC = pbSum(tgt.map(function (r) { return r.c; }), 'fc'), FCall = pbSum(C, 'fc');
+        var FC = pbSum(tgt.map(function (r) { return r.c; }), 'fcT'), FCall = pbSum(C, 'fc');
         var qBy = function (list, t) { return pbSum(list.filter(function (r) { return r.b.type === t; }).map(function (r) { return r.c; }), 'q'); };
         var qL = qBy(live, 'LPG'), qO = qBy(live, 'OIL');
         var daily = pbSum(C.map(function (c) { return { v: c.g / c.el }; }), 'v');
@@ -1514,7 +1584,7 @@ window.STAR_PAGES = (function () {
           var b = r.b, c = r.c;
           if (!c) return { r: r, sev: 'Data Unavailable', pace: null };
           var pace = c.tg ? (c.mtd ? c.tgG / c.ttd : c.tgG / c.tg) * 100 : null;
-          return { r: r, pace: pace, fa: c.tg ? (c.fc - c.g + c.tgG) / c.tg * 100 : null, sev: b.stale ? 'Data Unavailable' : sevOf(pace),
+          return { r: r, pace: pace, fa: c.tg ? c.fcT / c.tg * 100 : null, sev: b.stale ? 'Data Unavailable' : sevOf(pace),
             mom: r.pm ? (c.g / r.pm.g - 1) * 100 : null, yoy: r.ly ? ((c.mtd ? c.g / c.el : c.g) / (c.mtd ? r.ly.g / r.ly.dim : r.ly.g) - 1) * 100 : null,
             gd: c.g / c.el, qd: c.q != null ? c.q / c.el : null, bd: c.b / c.el, bpb: pbDiv(c.g, c.b), lpb: pbDiv(c.q, c.b), mp: c.mt != null && c.b ? c.mt / c.b * 100 : null };
         });
@@ -1527,7 +1597,7 @@ window.STAR_PAGES = (function () {
           { label: mtd ? 'Target Pace (เทียบเป้าสะสม)' : 'ทำได้ตามเป้า', value: T ? S.fmt((mtd ? gT / TTD : gT / T) * 100 * p, 1) : 'N/A', unit: T ? '%' : '', color: T ? (sevOf(mtd ? gT / TTD * 100 : gT / T * 100) === 'Normal' ? '#1E7A46' : '#B42318') : '#8C7B80',
             note: T ? 'ยอด ' + S.mb(gT) + ' ÷ เป้า' + (mtd ? 'สะสม ' + S.mb(TTD) : ' ' + S.mb(T)) + ' · ' + tgt.length + ' สาขาที่มีเป้า' : 'ไม่มีเป้าในสาขาที่เลือก' },
           { label: single ? 'ประมาณการสิ้นเดือน' : 'ประมาณการสิ้นช่วง', value: mtd ? S.fmt(FCall / 1e6 * p, 2) : S.fmt(G / 1e6 * p, 2), unit: 'ล้านบาท', color: '#C49A76',
-            note: mtd ? (single ? 'ค่าเฉลี่ยต่อวันรายสาขา × ' + dim + ' วัน' : 'ยอดจริงเดือนที่จบแล้ว + ประมาณการ ' + pbYmLabel(ym)) + ' · ' + (T ? S.fmt(FC / T * 100, 1) + '% ของเป้า ' + S.mb(T) : 'ไม่มีเป้า') : (single ? 'เดือนจบแล้ว = ยอดจริง' : 'ช่วงจบแล้ว = ยอดจริง') },
+            note: mtd ? (single ? 'ค่าเฉลี่ยต่อวันรายสาขา × ' + dim + ' วัน' : 'ยอดจริงเดือนที่จบแล้ว + ประมาณการ ' + pbYmLabel(ym)) + ' · ' + (T ? 'สาขา/เดือนที่มีเป้า ' + S.mb(FC) + ' = ' + S.fmt(FC / T * 100, 1) + '% ของเป้า ' + S.mb(T) : 'ไม่มีเป้า') : (single ? 'เดือนจบแล้ว = ยอดจริง' : 'ช่วงจบแล้ว = ยอดจริง') },
           { label: single ? 'MoM ' + (mtd ? '(ช่วงวันเดียวกัน)' : '') : 'เทียบช่วงก่อนหน้า', value: momP ? pbChg((momC / momP - 1) * 100) : 'N/A', unit: '', color: momP && momC >= momP ? '#1E7A46' : '#B42318',
             note: momP ? 'เทียบ ' + (single ? (mtd ? '1–' + el + ' ' : '') + pbYmLabel(pym) : pbSpanLbl(PML) + (mtd ? ' (ปรับเป็นจำนวนวันเท่ากัน)' : '')) + ' · ' + momL.length + ' สาขาที่เทียบได้' : 'ไม่มีข้อมูล' + cmpLbl + 'ที่เทียบได้ครบ' }
         ];

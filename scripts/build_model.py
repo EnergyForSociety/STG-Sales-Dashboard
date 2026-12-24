@@ -47,7 +47,7 @@ def classify(x):
 
 def load_pages(co, rep):
     files = sorted(glob.glob(os.path.join(RAW, f'{co.lower()}_{rep}_*_p*.json')),
-                   key=lambda p: int(re.search(r'_p(\d+)\.json$', p).group(1)))
+                   key=lambda p: (re.search(r'3_(.+)_p\d+\.json$', p).group(1), int(re.search(r'_p(\d+)\.json$', p).group(1))))   # เรียงตามชุด (ปี) แล้วตามหน้า
     rows, pages, ok, fetched = [], [], True, None
     for p in files:
         d = json.load(open(p, encoding='utf-8'))
@@ -59,7 +59,9 @@ def load_pages(co, rep):
         pages.append({'file': os.path.basename(p), 'rows': len(r), 'http': d.get('HTTP'), 'ok': good})
         rows += r
     # a page shorter than the limit (5000) marks the last page; all full pages => maybe more data
-    complete = ok and (not pages or pages[-1]['rows'] < 5000)
+    tail = {}   # หน้าสุดท้ายของแต่ละชุด (เช่น 2026, 2027) ต้องไม่เต็ม 5,000 บรรทัด
+    for q in pages: tail[re.search(r'3_(.+)_p\d+\.json$', q['file']).group(1)] = q['rows']
+    complete = ok and all(n < 5000 for n in tail.values())
     return rows, pages, complete, fetched
 
 unit_idx, units = {}, []
@@ -84,7 +86,7 @@ seen = set(); dup = 0; company_ok = {}
 for ci, c in enumerate(COMPANIES):
     for rep, sign in (('iv3', 1), ('cn3', -1)):
         rows, pages, complete, fetched = load_pages(c['code'], rep)
-        refresh['sources'].append({'company': c['code'], 'report': rep.upper(), 'date_from': '2026-01-01', 'date_to': max((x['issue_date'] for x in rows), default=None),
+        refresh['sources'].append({'company': c['code'], 'report': rep.upper(), 'date_from': min((x['issue_date'] for x in rows), default=None), 'date_to': max((x['issue_date'] for x in rows), default=None),
                                    'pages': pages, 'rows': len(rows), 'complete': complete,
                                    'fetched_at': fetched.isoformat(timespec='seconds') if fetched else None})
         company_ok[c['code']] = company_ok.get(c['code'], True) and complete and bool(pages)

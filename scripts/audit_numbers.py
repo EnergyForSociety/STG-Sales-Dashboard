@@ -1,0 +1,187 @@
+"""ตรวจตัวเลขบนหน้าจอด้วยการคำนวณใหม่จากไฟล์ดิบ — ไม่ใช้โค้ดหรือผลลัพธ์ของขั้นตอนสร้างข้อมูล
+
+ใช้: node scripts/audit_dump.js <site_dir> <test_key_file> /tmp/screen.json
+     python3 scripts/audit_numbers.py /tmp/screen.json
+อ่าน: raw/ (IV3, CN3, AR, AP, งบแยกแผนก, งบทดลอง, Factorium, Power BI) + config/ (กฎที่ยืนยันแล้ว)
+เทียบกับข้อความที่ผู้ใช้เห็นบนหน้าจอ ต้องตรงถึงทศนิยมที่แสดง · มีข้อผิด = exit 1
+ผลที่พิมพ์แสดงตัวเลขธุรกิจ — ห้ามวางลงใน repository"""
+import sys, os, re, json, csv, glob, datetime, calendar, collections as C
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); P = lambda *a: os.path.join(ROOT, *a)
+D = json.load(open(sys.argv[1], encoding='utf-8')); ok = 0; bad = []
+def chk(name, exp, shown):
+    global ok
+    if exp == shown: ok += 1
+    else: bad.append(f'{name}: คำนวณได้ {exp} · จอแสดง {shown}')
+def num(v, dp=0): return ('−' if v < 0 and round(abs(v), dp) else '') + f'{abs(v)+1e-9:,.{dp}f}'
+def mb(v): return num(v / 1e6, 2) + ' ล้าน' if abs(v) >= 1e6 else num(v)
+def pc(a, b): d = (a - b) / b * 100; return ('+' if a > b else '−' if a < b else '±') + f'{abs(d)+1e-9:,.1f}%'
+def lines(k): return [x.strip('\t') for x in D[k].split('\n') if x.strip()]
+def after(k, label, n=1):
+    L = lines(k); i = next((i for i, x in enumerate(L) if x.startswith(label)), None); return L[i + n] if i is not None and i + n < len(L) else None
+def body(f):
+    d = json.load(open(f, encoding='utf-8'))['result']; return next((v for v in d.values() if isinstance(v, list)), []) if isinstance(d, dict) else d
+latest = lambda pat: sorted(glob.glob(P(pat)))[-1]
+TH = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.']
+
+# ---------- 1) ยอดขายจาก IV3/CN3 ดิบ ----------
+rules = sorted(csv.DictReader(open(P('config', 'product_rules.csv'), encoding='utf-8-sig')), key=lambda r: int(r['priority']))
+def rule(r):
+    for u in rules:
+        f, v = u['match_field'], u['match_value']
+        if f not in ('any', '') and v not in ('*', '') and str(r.get(f, '')).strip() != v: continue
+        if u['name_contains'] and not re.search(u['name_contains'], r['product_name']): continue
+        return u
+STN = {(s['company'], s['dept_code']): s for s in csv.DictReader(open(P('config', 'stations.csv'), encoding='utf-8-sig'))}
+def grpof(co, dep, u):   # ส่วนลดสมาชิก (@station) นับเข้าธุรกิจของสถานีนั้น
+    if u['business_group'] != '@station': return u['business_group']
+    return (STN.get((co, dep)) or {}).get('business_group') or {'STG': 'LPG', 'STP': 'น้ำมัน'}.get(co, 'อื่น ๆ / รอจัดประเภท')
+COS = ('STG', 'STP', 'TWP'); R = []; seen = set()
+for co in COS:
+    for k, s in (('iv', 1), ('cn', -1)):
+        for f in sorted(glob.glob(P('raw', f'{co.lower()}_{k}3_*_p*.json'))):
+            for r in body(f):
+                if (co, k, r['item_id']) in seen: continue
+                seen.add((co, k, r['item_id'])); u = rule(r)
+                if u and u['include_in_sales'] == 'no': continue
+                R.append((co, r['department'], r['issue_date'], s * float(r['before_vat'] or 0), s * float(r['quantity'] or 0), r['product_name'], grpof(co, r['department'], u) if u else '', u['sub_unit'] if u else '', k, r))
+mx = max(x[2] for x in R); mxd = datetime.date.fromisoformat(mx)
+last = lambda y, m: datetime.date(y, m, calendar.monthrange(y, m)[1])
+y, m = mxd.year, mxd.month
+if mxd != last(y, m): y, m = (y, m - 1) if m > 1 else (y - 1, 12)
+py, pm = (y, m - 1) if m > 1 else (y - 1, 12); d1 = datetime.date
+cur = (d1(y, m, 1), last(y, m)); prv = (d1(py, pm, 1), last(py, pm)); prev_day = lambda d: d - datetime.timedelta(1)
+mtd = (d1(mxd.year, mxd.month, 1), mxd); q = prev_day(mtd[0]); mtp = (d1(q.year, q.month, 1), min(last(q.year, q.month), d1(q.year, q.month, min(mxd.day, last(q.year, q.month).day))))
+inr = lambda x, z: z[0].isoformat() <= x[2] <= z[1].isoformat()
+tot = lambda z, f=lambda x: True: sum(x[3] for x in R if inr(x, z) and f(x))
+days = C.defaultdict(set)
+for x in R: days[x[0], x[1]].add(x[2])
+def cut(a, b):   # วันที่หน่วยซึ่งขายทุกวันไม่มีเอกสาร → ตัดวันลำดับเดียวกันออกจากทั้งสองช่วง
+    out = C.defaultdict(set)
+    for k, v in days.items():
+        lo, hi = map(datetime.date.fromisoformat, (min(v), max(v))); n = (hi - lo).days + 1
+        if n < 20 or len(v) < .93 * n: continue
+        for z in (a, b):
+            for i in range((z[1] - z[0]).days + 1):
+                t = z[0] + datetime.timedelta(i)
+                if lo <= t <= mxd and t.isoformat() not in v: out[k].add(i)
+    return out
+def adj(a, b):
+    c = cut(a, b); keep = lambda z: lambda x: (datetime.date.fromisoformat(x[2]) - z[0]).days not in c[x[0], x[1]]
+    return tot(a, keep(a)), tot(b, keep(b)), any(c.values())
+whole = lambda x: x[1] == '362' and x[0] == 'STG' or x[9]['contact_type'] == 'ลูกหนี้การค้า-ค้าส่ง'
+sep = (d1(2026, 9, 1), d1(2026, 9, 30)); aug = (d1(2026, 8, 1), d1(2026, 8, 31))
+for key, a, b in (('Main|def', cur, prv), ('Main|mtd', mtd, mtp), ('Main|sep', sep, aug)):
+    A, B = tot(a), tot(b); t = D[key]
+    chk(key + ' ยอดขาย', num(A / 1e6, 2) + ' ล้านบาท', (after(key, 'ยอดขาย IV3') or '').replace('ล้านบาท', ' ล้านบาท').replace('  ', ' '))
+    chk(key + ' % เทียบ', pc(A, B), re.search(r'[▲▼] (\S+) ?จาก', t).group(1))
+    ra, rb = tot(a, lambda x: not whole(x)), tot(b, lambda x: not whole(x))
+    chk(key + ' ค้าปลีก', True, f'ค้าปลีก · {ra/A*100:.1f}%' in t and mb(ra) in t and pc(ra, rb) in t)
+    chk(key + ' ค้าส่ง', True, mb(A - ra) in t and pc(A - ra, B - rb) in t)
+    for co in COS:
+        f = lambda x: x[0] == co; v, w = tot(a, f), tot(b, f); L = lines(key); i = L.index('เปรียบเทียบบริษัท'); j = L.index(co, i); seg = ' '.join(L[j:j + 7])
+        chk(f'{key} {co}', True, num(v / 1e6, 2) in seg and pc(v, w) in seg and f'{v/A*100:.1f}% ของยอดรวม' in seg)
+    for g in ('น้ำมัน', 'LPG', 'NGV', 'Non-Oil'):
+        f = lambda x: x[6] == g; v, w = tot(a, f), tot(b, f); L = lines(key); i = L.index('ยอดตามกลุ่มธุรกิจ'); j = L.index(g, i); seg = ' '.join(L[j:j + 3]); chk(f'{key} กลุ่ม {g}', True, mb(v) in seg and pc(v, w) in seg)
+    x1, x0, has = adj(a, b); sh = re.search(r'เทียบเฉพาะวันที่มีข้อมูลทั้งสองช่วง: (\S+)', t); chk(key + ' เทียบเฉพาะวันที่ครบ', pc(x1, x0) if has else None, sh.group(1) if sh else None)
+A = tot((d1(mxd.year, 1, 1), mxd)); chk('Main|ytd ยอดขาย', True, num(A / 1e6, 2) in (after('Main|ytd', 'ยอดขาย IV3') or ''))
+
+# ---------- 2) รายสถานี · รายสินค้า · ค้าส่ง ----------
+st = {(s['company'], s['dept_code']): s for s in csv.DictReader(open(P('config', 'stations.csv'), encoding='utf-8-sig'))}
+U = C.defaultdict(lambda: [0, 0]); Q = C.defaultdict(lambda: [0, 0, 0, 0])
+for x in R:
+    for i, z in enumerate((cur, prv)):
+        if inr(x, z):
+            U[x[0], x[1]][i] += x[3]
+            if x[7] in ('น้ำมันเชื้อเพลิง', 'LPG ค้าปลีก', 'LPG ค้าส่ง'): p = Q[x[0], x[9]['product_id']]; p[i] += x[4]; p[i + 2] += x[3]
+T = D['Stations|def'].split('ภาพรวมตามตัวกรอง')[0]; n = 0
+for k, (a, b) in U.items():
+    if abs(a) < 1 or k not in st: continue
+    n += 1; chk(f'สถานี {k}', True, f'{mb(a)}\t{mb(b)}\t' in T and (b == 0 or f'({pc(a, b)})' in T))
+T = D['Products|def']
+for (co, name), (a, b, c, d) in Q.items():
+    if a > 0 and b > 0: chk(f'สินค้า {co} {name}', True, f'{num(a)}\t{num(b)}\t{num(c/a, 2)}\t{num(d/b, 2)}' in T)
+wa, wb = tot(cur, whole), tot(prv, whole); ka, kb = (sum(x[4] for x in R if inr(x, z) and whole(x)) for z in (cur, prv)); T = D['Wholesale|def']
+chk('ค้าส่ง ยอด', True, num(wa / 1e6, 2) in after('Wholesale|def', 'ยอดค้าส่ง') and pc(wa, wb) in T); chk('ค้าส่ง กก.', True, num(ka) in T and num(ka - kb) in T and f'{num(wa/ka, 2)} บาท/กก. (เดิม {num(wb/kb, 2)})' in T)
+cust = lambda z: len({n for n, v in (lambda c: [(x[9]['customer_organization'] or x[9]['customer_name'], c.__setitem__(x[9]['customer_organization'] or x[9]['customer_name'], c[x[9]['customer_organization'] or x[9]['customer_name']] + x[3])) for x in R if inr(x, z) and whole(x)])(C.Counter())})
+chk('ค้าส่ง จำนวนลูกค้า', f'{cust(cur)} ราย · {cust(prv)} ราย', after('Wholesale|def', 'ลูกค้าที่ซื้อในช่วงนี้').replace('ราย', ' ราย').replace('  ', ' ') + ' · ' + re.search(r'ช่วงเทียบ (\d+ ราย)', T).group(1))
+base = json.load(open(P('design', 'data', 'base25.json'), encoding='utf-8'))
+for lab, pre, f in (('LPG หน้าร้าน ปริมาณ', 'LPG|', lambda x: x[7] == 'LPG ค้าปลีก' and x[0] == 'STG'), ('น้ำมัน STP ปริมาณ', 'OIL|', lambda x: x[7] == 'น้ำมันเชื้อเพลิง' and x[0] == 'STP')):
+    a, b = (sum(x[4] for x in R if inr(x, z) and f(x)) for z in (cur, prv)); o = sum(v['qty'][m - 1] for k, v in base.items() if k.startswith(pre) and k != 'LPG|LPGTOTAL' and 'TOTAL' not in k)
+    row = next(l for l in lines('Main|def') if l.startswith(lab)); chk('MoM/YoY ' + lab, [num(a), num(b), pc(a, b), num(o), pc(a, o)], row.split('\t')[1:6])
+
+# ---------- 3) การเงิน: งบทดลอง + งบแยกแผนก ----------
+mp = json.load(open(P('config', 'fin_mapping.json'), encoding='utf-8')); acc, side = mp['accounts'], {l[0]: l[2] for l in mp['lines']}
+below = ('prov', 'dep', 'amort', 'int', 'tax')
+def tb(co, yy, mm):
+    o = C.Counter()
+    for r in json.load(open(P('raw', 'finance', 'tb', f'{co}_{yy}-{mm:02d}-01_{last(yy, mm)}.json'), encoding='utf-8'))['result']:
+        if r['category'] != 'head' and r['acc_code'][:1] in '45': o[acc.get(r['acc_code'], '?' + r['acc_code'])] += (float(r['cr']) - float(r['dr']))
+    return o
+def pl(o):
+    unk = [k for k, v in o.items() if k[0] == '?' and abs(v) > .5]; assert not unk, unk
+    inc = sum(v for k, v in o.items() if side.get(k) == 'in'); cg = -o['cogs']; eb = sum(v for k, v in o.items() if k not in below); return {'Income': inc, 'COGS': cg, 'Gross Margin': inc - cg, 'SG&A': inc - cg - eb, 'EBITDA': eb, 'EBIT': eb + o['prov'] + o['dep'] + o['amort'], 'Net Income': sum(o.values())}
+par = lambda v: f'({abs(v)/1e6:,.2f})' if round(v / 1e6, 2) < 0 else f'{abs(v)/1e6:,.2f}'
+fm = TH.index(re.search(r'รายได้รวม \(Income\) · (\S+) ', D['Finance|def']).group(1)) + 1
+def grp(yy, mm): return pl(sum((tb(c, yy, mm) for c in COS), start=Z())) 
+class Z(C.Counter):
+    def __add__(s, o): r = Z(s); [r.__setitem__(k, r[k] + v) for k, v in o.items()]; return r
+a, b = grp(y, fm), grp(y, fm - 1); T = lines('Finance|def'); i = next(i for i, x in enumerate(T) if x.startswith('①')); j = next(i for i, x in enumerate(T) if x.startswith('③')); Y = Z()
+for q_ in range(1, fm + 1):
+    for c in COS: Y = Y + tb(c, y, q_)
+Y = pl(Y)
+for k in a:
+    r = next(x for x in T[i:] if x.startswith(k + '\t')).split('\t'); chk('การเงิน ' + k, [par(a[k]), par(b[k]), par(a[k] - b[k])], r[1:4])
+    r = next(x for x in T[j:] if x.startswith(k + '\t')).split('\t'); chk('การเงิน YTD ' + k, par(Y[k]), r[1])
+def dept(co, yy, mm):
+    o = C.defaultdict(float)
+    for r in json.load(open(P('raw', 'finance', 'pl_dept', f'{co}_{yy}-{mm:02d}-01_{last(yy, mm)}.json'), encoding='utf-8'))['result']:
+        if r['category'] != 'head' and acc.get(r['acc_code']) not in below + (None,): o[co, r['department']] += float(r['this_year'])
+    return o
+for key, mm, cs in (('Profit|def', m, COS), ('Profit|oct', 10, COS), ('Profit|octSTP', 10, ('STP',))):
+    o = {}; [o.update(dept(c, y, mm)) for c in cs]; T = D[key]; e = sum(o.values()); e2 = sum(pl(tb(c, y, mm))['EBITDA'] for c in cs)
+    chk(key + ' งบแยกแผนก = งบทดลอง', True, abs(e - e2) < 1); sh = (after(key, 'ผลรวม = EBITDA') or '').replace('บาท', '').replace('ล้าน', ' ล้าน').strip(); chk(key + ' ผลรวม', mb(e), re.sub(r'\s+', ' ', sh))
+    for k, v in o.items():
+        if k in st and abs(v) > 1 and '0000' != k[1] and not re.search('สำนักงาน', st[k]['station_name']): chk(f'{key} กำไรส่วนเกิน {k}', True, any(num(v + z) in T for z in (0, .5, -.5)))
+
+# ---------- 4) เป้าขาย ----------
+O = json.load(open(P('design', 'data', 'ops_model.json'), encoding='utf-8')); 
+T = lines('Ops|def'); i = next(i for i, x in enumerate(T) if x.startswith('สาขา\tAM')); chk('จำนวนหน่วยที่มีเป้า', True, f"{sum(1 for z in O['branches'] if z['kind'] not in ('NGV', '711'))} หน่วยขาย" in D['Ops|def'])
+LQ = {k: sum(x[4] for x in R if inr(x, cur) and (x[0], x[1]) == k and x[7] in ('LPG ค้าปลีก', 'น้ำมันเชื้อเพลิง')) for k in st}
+for k, s in st.items():
+    row = next((x for x in T[i:i + 200] if False), None)
+    if LQ[k] > 100 and k[0] == 'STG' and k[1] in ('0002', '0003', '0004', '0006', '0011', '0014', '0024'): chk(f'เป้า ยอดจริง {k}', True, f'\t{num(LQ[k])}' in D['Ops|def'])
+
+# ---------- 5) ลูกหนี้ เจ้าหนี้ ----------
+ex = {(r.get('company'), r.get('document')) for r in csv.DictReader(open(P('config', 'wc_exclusions.csv'), encoding='utf-8-sig'))}
+ap = {c: sum(float(r['amount']) for r in body(latest(f'raw/{c.lower()}_ap_*.json')) if (c, r['document']) not in ex) for c in COS}; T = D['Cash|def']
+chk('เจ้าหนี้รวม', num(sum(ap.values()) / 1e6, 2), re.sub(r'[^\d.,]', '', after('Cash|def', 'เจ้าหนี้ค้างจ่าย') or ''))
+for c in COS: chk('เจ้าหนี้ ' + c, num(ap[c] / 1e6, 2), after('Cash|def', 'เจ้าหนี้ ' + c, 2))
+ar = {c: sum(float(r['amount']) for r in body(latest(f'raw/{c.lower()}_ar_*.json')) if (c, r['document']) not in ex) for c in COS}
+sh = sum(float(re.sub(r'[^\d.,]', '', after('Cash|def', l) or '0').replace(',', '')) for l in ('ลูกหนี้การค้า (ไม่รวม', 'ยอดขายหน้าสถานีรอตัดรับเงิน')); chk('ลูกหนี้รวม (การค้า + หน้าสถานี)', True, abs(sum(ar.values()) / 1e6 - sh) < .011)
+
+# ---------- 6) งานซ่อม ----------
+import openpyxl
+ws = openpyxl.load_workbook(latest('raw/factorium_STG_*.xlsx')).active; H = [c.value for c in ws[1]]; W = [dict(zip(H, r)) for r in ws.iter_rows(min_row=2, values_only=True) if r[0]]
+W = [w for w in W if str(w['แผนกของเครื่องจักร'] or '')[:3] in COS or not str(w['แผนกของเครื่องจักร'] or '').startswith('HEA')]
+op = [w for w in W if w['สถานะ'] not in ('ปิดงาน', 'ซ่อมแล้ว รอประเมิน') and 'ปฏิเสธ' not in w['สถานะ'] and 'ยกเลิก' not in w['สถานะ']]
+rd = lambda w: w['วันที่แจ้งซ่อม'] if isinstance(w['วันที่แจ้งซ่อม'], datetime.datetime) else datetime.datetime.strptime(str(w['วันที่แจ้งซ่อม'])[:10], '%d/%m/%Y')
+end = max(rd(w) for w in W).date(); chk('งานค้าง', str(len(op)), re.sub(r'\D', '', after('Maint|def', 'ใบงานค้างอยู่'))); chk('ใบงานทั้งหมด', True, f'ใบงาน {len(W)} ใบ' in D['Maint|def'])
+chk('งานความปลอดภัยค้าง', str(sum(1 for w in op if str(w['ความปลอดภัย']).startswith('เกี่ยวข้อง'))), re.sub(r'\D', '', after('Maint|def', 'งานด้านความปลอดภัยที่ยังค้าง')))
+def sla(w):
+    s = str(w['ระดับความด่วน']); q = re.search(r'SLA\s*(\d+)\s*(วัน|ชั่วโมง)', s); return None if not q else int(q[1]) / (24 if q[2] == 'ชั่วโมง' else 1)
+chk('ค้างเกิน SLA', str(sum(1 for w in op if sla(w) is not None and (end - rd(w).date()).days > sla(w))), re.sub(r'\D', '', after('Maint|def', 'ค้างเกิน SLA')))
+
+# ---------- 7) Power BI ----------
+s_ = 0; bills = 0
+for f in glob.glob(P('raw', 'ptbi', 'ST*.json')):
+    b_ = json.load(open(f, encoding='utf-8'))
+    if (datetime.datetime.fromisoformat(b_['refreshed']) + datetime.timedelta(hours=7)).date().isoformat() == b_['last']:   # เวลา refresh เป็น UTC · refresh ระหว่างวัน → วันสุดท้ายยังไม่ครบวัน จอไม่นับ
+        for r in b_['d'].split(';'):
+            z = r.split('|')
+            if z[0] == b_['last'][5:7] + b_['last'][8:]: s_ -= float(z[1] or 0); bills -= int(float(z[4] or 0))
+    for r in b_['m'].split(';'):
+        z = r.split('|')
+        if len(z) > 5: s_ += float(z[1] or 0); bills += int(float(z[5] or 0))
+chk('Power BI ยอดขาย', num(s_ / 1e6, 2), re.sub(r'[^\d.,]', '', after('PTBusinessIntelligence|def', 'ยอดขายก่อนส่วนลด'))); chk('Power BI จำนวนบิล', True, num(bills) in D['PTBusinessIntelligence|def'])
+
+print(f'ตรงกัน {ok} ข้อ · ไม่ตรง {len(bad)} ข้อ'); [print('  ✗', b) for b in bad]; sys.exit(1 if bad else 0)

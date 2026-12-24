@@ -230,6 +230,33 @@ srv.listen(8099, async () => {
   const recTxt = await p.evaluate(() => document.getElementById('dc-root').innerText.indexOf('รายบัญชีที่ตัวเลขต่างกัน') >= 0);
   ok(recTxt, 'แท็บกระทบยอดกับไฟล์บัญชีแสดงรายบัญชีที่ต่าง');
 
+  // 12) ตัวเลขที่ผู้บริหารใช้ตัดสินใจ: ไม่มีข้อความ/ตัวเลขค้างจากไฟล์ดีไซน์ · กำไรตรงกันข้ามหน้า · เตือนเมื่อเอกสารขาด · ข้ามปีไม่ปนเดือน
+  let stale = [];
+  for (const f of PAGES) { await p.evaluate(h => { location.hash = '#/' + h; }, f); await p.waitForTimeout(700);
+    const t = await p.evaluate(() => document.getElementById('dc-root').innerText);
+    if (/12 พ\.ย\.|13 พ\.ย\. 2569|บทวิเคราะห์ (?:ณ|เดือน)|\{\{/.test(t)) stale.push(f); }
+  ok(stale.length === 0, 'ไม่มีข้อความหรือตัวเลขค้างจากบทวิเคราะห์เดือน พ.ย. ในหน้าใด', stale.join(','));
+  const pf = await p.evaluate(() => { const D = STAR.data, sp = D.station_pl, m = sp.months; let worst = 0;
+    m.forEach(x => STAR.CO.forEach(c => { const s = sp.rows.filter(r => r.co === c && r.month === x).reduce((a, r) => a + r.contrib, 0); worst = Math.max(worst, Math.abs(s - (D.fin.pl[c].ebitda[x] || 0))); }));
+    return { worst, n: m.length }; });
+  ok(pf.worst < 1 && pf.n >= 11, 'กำไรรายสถานีรวมกันเท่ากับ EBITDA หน้าการเงิน ทุกบริษัททุกเดือน (' + pf.n + ' เดือน)', String(pf.worst));
+  const gp = await p.evaluate(() => { const S = STAR, keep = S.S.preset; S.S.preset = 'mtd'; const c = S.ctx(), g = S.gapInfo(c);
+    let miss = 0; g.units.forEach(u => { miss += S.unitGaps(u.ui, c.a, c.b).length; }); const r = { n: g.units.length, miss, note: S.F.note(), sum: g.units.reduce((a, u) => a + u.cur, 0) }; S.S.preset = keep; S.applyPreset(); return r; });
+  ok(gp.miss === gp.sum && (gp.n === 0 || /ไม่มีเอกสารขายใน TRCloud/.test(gp.note)), 'ช่วงที่เอกสารขายขาดบางวัน มีคำเตือนรายหน่วยพร้อมผลเทียบเฉพาะวันที่ครบ', JSON.stringify(gp).slice(0, 200));
+  const cl = await p.evaluate(async () => { const S = STAR, out = []; location.hash = '#/Main'; const wait = ms => new Promise(r => setTimeout(r, ms)); await wait(600);
+    for (const x of ['mtd', 'lastmonth', 'm2026-09', 'm2026-05']) { S.S.preset = x; S.fire(); await wait(1500); const c = S.ctx();
+      const e = [...document.querySelectorAll('#dc-root span')].find(e => /^[+−][\d.,]+ ล้านบาท$/.test(e.innerText.trim()) && getComputedStyle(e).fontSize === '32px');
+      const m = e && getComputedStyle(e).color.match(/\d+/g).map(Number); out.push(!!m && (c.tc >= c.tp ? m[1] > m[0] : m[0] > m[1])); }
+    S.S.preset = 'lastmonth'; S.fire(); return out; });
+  ok(cl.every(Boolean), 'ผลต่างยอดขายหน้า Executive: ติดลบเป็นสีแดง เพิ่มเป็นสีเขียว', JSON.stringify(cl));
+  const ry = await p.evaluate(() => { const S = STAR, ds = S.data, M = ds.model, day = S.dayOf('2026-12-01');
+    const extra = M.lines.filter(l => l[0] >= day && l[0] <= day + 9).map(l => { const x = l.slice(); x[0] += 31; return x; });   // จำลองข้อมูลขึ้นปี 2570
+    const jan = extra.filter(l => M.products[l[3]].include).reduce((a, l) => a + l[7], 0), jan26 = M.lines.filter(l => l[0] < 31 && M.products[l[3]].include).reduce((a, l) => a + l[7], 0);
+    try { sessionStorage.clear(); } catch (e) {}
+    S.init(Object.assign({}, ds, { model: Object.assign({}, M, { lines: M.lines.concat(extra) }) })); S.S.preset = 'mtd'; const c = S.ctx(), mo = S.monthly(null, []);
+    const r = { n: mo.length, last: mo[mo.length - 1].total, first: mo[0].full, jan, jan26, tc: c.tc, cmp: S.iso(c.cp[0]) }; try { sessionStorage.clear(); } catch (e) {} S.init(ds); return r; });
+  ok(ry.n === 12 && Math.abs(ry.last - ry.jan) < 1 && Math.abs(ry.tc - ry.jan) < 1 && ry.cmp === '2026-12-01' && /ก\.พ\./.test(ry.first), 'ขึ้นปีใหม่แล้ว ม.ค. 2570 ไม่ปนกับ ม.ค. 2569 และ MTD เทียบ ธ.ค. 2569', JSON.stringify(ry));
+
   if (shots) { await p.evaluate(() => { location.hash = '#/Main'; }); await p.waitForTimeout(900); await p.screenshot({ path: path.join(shots, 'site_dashboard.png') }); }
   ok(errs.length === 0, 'ไม่มี JavaScript error', errs.slice(0, 3).join(' · '));
 

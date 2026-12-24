@@ -20,19 +20,29 @@ window.STAR = (function () {
   var thDate = function (d) { var x = dayDate(d); return x.getUTCDate() + ' ' + TH_M[x.getUTCMonth()] + ' ' + (x.getUTCFullYear() + 543); };
   var thMonth = function (y, m) { return TH_M[m] + ' ' + String(y + 543).slice(2); };
   function monthRange(y, m) { return [dayOf(new Date(Date.UTC(y, m, 1)).toISOString().slice(0, 10)), dayOf(new Date(Date.UTC(y, m + 1, 0)).toISOString().slice(0, 10))]; }
+  var sameMonth = function (A, B) { return A.getUTCMonth() === B.getUTCMonth() && A.getUTCFullYear() === B.getUTCFullYear(); };
+  /* ---------- หน้าต่างเดือนของกราฟรายเดือน: 12 เดือนล่าสุดนับถึงเดือนของข้อมูลล่าสุด (ไม่ย้อนก่อนเดือนแรกที่มีข้อมูล)
+     ทุกที่ที่จัดกลุ่มตามเดือนต้องใช้ mIdx() — ห้ามใช้เลขเดือนเฉย ๆ เพราะเดือนเดียวกันของคนละปีจะถูกบวกรวมกัน ---------- */
+  var absM = function (d) { var x = dayDate(d); return x.getUTCFullYear() * 12 + x.getUTCMonth(); };
+  function mWin() {
+    var last = absM(MAXDAY), first = Math.max(absM(0), last - 11), out = [];
+    for (var i = first; i <= last; i++) { var y = Math.floor(i / 12), m = i % 12; out.push({ i: i - first, y: y, m: m, label: TH_M[m], full: thMonth(y, m) }); }
+    return out;
+  }
+  var mIdx = function (d) { return absM(d) - Math.max(absM(0), absM(MAXDAY) - 11); };   // < 0 = ก่อนหน้าต่าง 12 เดือน
   function rangeLabel(a, b) {
     var A = dayDate(a), B = dayDate(b);
     var endB = new Date(Date.UTC(B.getUTCFullYear(), B.getUTCMonth() + 1, 0)).getUTCDate();
     if (A.getUTCDate() === 1 && B.getUTCDate() === endB) {
       if (A.getUTCMonth() === B.getUTCMonth() && A.getUTCFullYear() === B.getUTCFullYear()) return TH_M[A.getUTCMonth()] + ' ' + (A.getUTCFullYear() + 543);
-      return TH_M[A.getUTCMonth()] + '–' + TH_M[B.getUTCMonth()] + ' ' + (B.getUTCFullYear() + 543);
+      return TH_M[A.getUTCMonth()] + (A.getUTCFullYear() !== B.getUTCFullYear() ? ' ' + (A.getUTCFullYear() + 543) : '') + '–' + TH_M[B.getUTCMonth()] + ' ' + (B.getUTCFullYear() + 543);
     }
-    if (A.getUTCMonth() === B.getUTCMonth()) return A.getUTCDate() + '–' + B.getUTCDate() + ' ' + TH_M[B.getUTCMonth()] + ' ' + (B.getUTCFullYear() + 543);
+    if (sameMonth(A, B)) return A.getUTCDate() + '–' + B.getUTCDate() + ' ' + TH_M[B.getUTCMonth()] + ' ' + (B.getUTCFullYear() + 543);
     return thDate(a) + ' – ' + thDate(b);
   }
   function rangeLabelLong(a, b) {
     var A = dayDate(a), B = dayDate(b);
-    if (A.getUTCMonth() === B.getUTCMonth()) return A.getUTCDate() + '–' + B.getUTCDate() + ' ' + TH_M[B.getUTCMonth()] + ' ' + (B.getUTCFullYear() + 543);
+    if (sameMonth(A, B)) return A.getUTCDate() + '–' + B.getUTCDate() + ' ' + TH_M[B.getUTCMonth()] + ' ' + (B.getUTCFullYear() + 543);
     return thDate(a) + ' – ' + thDate(b);
   }
 
@@ -46,7 +56,7 @@ window.STAR = (function () {
   function diffTxt(c, p, unit) {
     if (p == null) return 'ไม่มีช่วงเปรียบเทียบ';
     var d = c - p, up = d >= 0;
-    return (up ? '▲ ' : '▼ ') + sgn(d) + (unit ? fmt(Math.abs(d), 0) + ' ' + unit : mb(Math.abs(d))) + (p ? ' (' + pct(c, p) + ')' : '');
+    return (Math.abs(d) < 0.5 ? '' : up ? '▲ ' : '▼ ') + sgn(Math.abs(d) < 0.5 ? 0 : d) + (unit ? fmt(Math.abs(d), 0) + ' ' + unit : mb(Math.abs(d))) + (p ? ' (' + pct(c, p) + ')' : '');
   }
   var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); };
 
@@ -71,7 +81,8 @@ window.STAR = (function () {
     if (S.preset === 'lastmonth') r = lastFullMonth();
     else if (S.preset === 'mtd') r = [monthRange(md.getUTCFullYear(), md.getUTCMonth())[0], MAXDAY];
     else if (S.preset === 'ytd') r = [dayOf(md.getUTCFullYear() + '-01-01'), MAXDAY];
-    else if (/^m\d+$/.test(S.preset)) { var mi = +S.preset.slice(1); r = monthRange(md.getUTCFullYear(), mi); r[1] = Math.min(r[1], MAXDAY); }
+    else if (/^m\d{4}-\d\d$/.test(S.preset)) { r = monthRange(+S.preset.slice(1, 5), +S.preset.slice(6) - 1); r[1] = Math.min(r[1], MAXDAY); }
+    else if (S.preset !== 'custom') { S.preset = 'lastmonth'; r = lastFullMonth(); }
     if (r) { S.from = r[0]; S.to = r[1]; }
     S.from = Math.max(0, Math.min(S.from, MAXDAY)); S.to = Math.max(S.from, Math.min(S.to, MAXDAY));
   }
@@ -120,13 +131,39 @@ window.STAR = (function () {
       scope: rangeLabelLong(a, b) + (cp ? ' เทียบ ' + rangeLabelLong(cp[0], cp[1]) : ''),
       partial: b === MAXDAY && dayDate(b).getUTCDate() !== new Date(Date.UTC(dayDate(b).getUTCFullYear(), dayDate(b).getUTCMonth() + 1, 0)).getUTCDate() };
   }
-  /* ยอดรายเดือนทั้งปี (ไม่ขึ้นกับช่วงเวลา แต่ขึ้นกับตัวกรองอื่น) */
+  /* วันที่หน่วยซึ่งขายทุกวันไม่มีเอกสารขาย (ยังไม่ส่งยอด หรือปิดสถานี) ทั้งช่วงที่เลือกและช่วงเทียบ
+     adj = ผลต่างเมื่อตัดวันที่ขาดของหน่วยนั้นออกจากทั้งสองช่วง (เทียบวันชนวัน) เพื่อไม่ให้เอกสารที่ยังไม่เข้าดูเหมือนยอดตก */
+  function gapInfo(c) {
+    if (c.__gap) return c.__gap;
+    var seen = new Set(); c.cur.forEach(function (l) { seen.add(l[2]); }); c.cmp.forEach(function (l) { seen.add(l[2]); });
+    var units = [], cut = {};
+    seen.forEach(function (ui) {
+      var m1 = unitGaps(ui, c.a, c.b), m0 = c.cp ? unitGaps(ui, c.cp[0], c.cp[1]) : [];
+      if (!m1.length && !m0.length) return;
+      units.push({ ui: ui, co: U[ui].company, name: U[ui].company + ' ' + unitLabel(U[ui]), cur: m1.length, prev: m0.length, last: unitLast[ui] });
+      cut[ui] = new Set(m1.map(function (d) { return d - c.a; }).concat(m0.map(function (d) { return d - c.cp[0]; })));
+    });
+    units.sort(function (x, y) { return (y.cur + y.prev) - (x.cur + x.prev); });
+    var adj = null;
+    if (c.cp && units.length) {
+      var keep = function (a0) { return function (l) { return !cut[l[2]] || !cut[l[2]].has(l[0] - a0); }; };
+      adj = { cur: sum(c.cur.filter(keep(c.a))), prev: sum(c.cmp.filter(keep(c.cp[0]))) };
+    }
+    return (c.__gap = { units: units, adj: adj });
+  }
+  function gapText(c) {
+    var g = gapInfo(c); if (!g.units.length) return '';
+    var list = function (k) { var x = g.units.filter(function (u) { return u[k]; }); return x.slice(0, 5).map(function (u) { return u.name + ' ' + u[k] + ' วัน'; }).join(', ') + (x.length > 5 ? ' และอีก ' + (x.length - 5) + ' หน่วย' : ''); };
+    var t = []; if (list('cur')) t.push('ช่วงที่เลือก: ' + list('cur')); if (list('prev')) t.push('ช่วงเทียบ: ' + list('prev'));
+    return 'วันที่ไม่มีเอกสารขายใน TRCloud (ยังไม่ส่งยอดหรือปิดสถานี) — ' + t.join(' · ');
+  }
+  function gapAdj(c) { var g = gapInfo(c); return g.adj && g.adj.prev ? 'เทียบเฉพาะวันที่มีข้อมูลทั้งสองช่วง: ' + pct(g.adj.cur, g.adj.prev) : ''; }
+  /* ยอดรายเดือน 12 เดือนล่าสุด (ไม่ขึ้นกับช่วงเวลา แต่ขึ้นกับตัวกรองอื่น) */
   function monthly(keyf, keys) {
-    var md = dayDate(MAXDAY), n = md.getUTCMonth() + 1, out = [];
-    for (var m = 0; m < n; m++) out.push({ m: m, label: TH_M[m], vals: keys.map(function () { return 0; }), total: 0, qty: 0 });
+    var out = mWin().map(function (w) { return { m: w.i, y: w.y, label: w.label, full: w.full, vals: keys.map(function () { return 0; }), total: 0, qty: 0 }; });
     for (var i = 0; i < L.length; i++) {
       var l = L[i]; if (!lineOK(l)) continue;
-      var mi = dayDate(l[0]).getUTCMonth(), r = out[mi]; if (!r) continue;
+      var r = out[mIdx(l[0])]; if (!r) continue;
       r.total += l[7];
       if (keyf) { var k = keys.indexOf(keyf(l)); if (k >= 0) r.vals[k] += l[7]; }
     }
@@ -149,9 +186,10 @@ window.STAR = (function () {
     unitDays = U.map(function () { return new Set(); }); unitLast = U.map(function () { return -1; }); unitFirst = U.map(function () { return 1e9; });
     L.forEach(function (l) { if (!P[l[3]].include) return; unitDays[l[2]].add(l[0]); unitLast[l[2]] = Math.max(unitLast[l[2]], l[0]); unitFirst[l[2]] = Math.min(unitFirst[l[2]], l[0]); });
   }
-  function isDaily(ui, end) { var n = 0; for (var d = Math.max(0, end - 59); d <= end; d++) if (unitDays[ui].has(d)) n++; return n >= (U[ui].expected_source === 'API POS' ? 0.8 : 0.95) * Math.min(60, end + 1); }
+  /* หน่วยที่ขายทุกวัน = มีเอกสารอย่างน้อย 93% ของวันตั้งแต่วันแรกถึงวันล่าสุดของหน่วยนั้น (ไม่ดูช่วงท้าย เพราะช่วงที่เอกสารยังไม่เข้าจะทำให้ตัดสินผิด) */
+  function isDaily(ui) { var n = unitLast[ui] - unitFirst[ui] + 1; return n >= 20 && unitDays[ui].size >= 0.93 * n; }
   function unitGaps(ui, a, b) {
-    if (unitLast[ui] < 0 || !isDaily(ui, Math.min(b, MAXDAY))) return [];
+    if (unitLast[ui] < 0 || !isDaily(ui)) return [];
     var miss = []; for (var d = Math.max(a, unitFirst[ui]); d <= Math.min(b, MAXDAY); d++) if (!unitDays[ui].has(d)) miss.push(d);
     return miss;
   }
@@ -218,7 +256,7 @@ window.STAR = (function () {
         var u = U[r.ui], days = c.b - c.a + 1, have = unitDaysIn(r.ui, c.a, c.b);
         out.push({ imp: Math.abs(r.d), up: r.d >= 0, title: u.company + ' · ' + unitLabel(u) + ' ยอดขาย' + (r.d < 0 ? 'ลดลง' : 'เพิ่มขึ้น') + 'มากที่สุด',
           fig: sgn(r.d) + mb(Math.abs(r.d)) + ' (' + pct(r.c, r.p) + ')',
-          found: 'ยอด ' + mb(r.c) + ' เทียบ ' + mb(r.p) + (tc - tp ? ' · คิดเป็น ' + fmt(r.d / (tc - tp) * 100, 0) + '% ของผลต่างทั้งตัวกรอง (' + sgn(tc - tp) + mb(Math.abs(tc - tp)) + ')' : ''),
+          found: 'ยอด ' + mb(r.c) + ' เทียบ ' + mb(r.p) + (tc - tp ? (r.d / (tc - tp) > 0 && r.d / (tc - tp) <= 1 ? ' · คิดเป็น ' + fmt(r.d / (tc - tp) * 100, 0) + '% ของผลต่างทั้งตัวกรอง (' : ' · ผลต่างรวมทั้งตัวกรอง (') + sgn(tc - tp) + mb(Math.abs(tc - tp)) + ')' : ''),
           scope: 'มีรายการขาย ' + have + ' จาก ' + days + ' วัน', impact: r.gap ? '⚠ มีวันที่ไม่พบรายการ ผลต่างอาจมาจากเอกสารยังเข้าไม่ครบ' : 'กระทบยอดรวม ' + sgn(r.d) + mb(Math.abs(r.d)),
           action: r.gap ? 'ตรวจว่าเอกสารวันที่ขาดถูกบันทึกแล้วหรือยัง ก่อนสรุปผล' : 'แยกผลต่างเป็นปริมาณ/ราคาในหน้าธุรกิจและสินค้า และสอบถามสถานีถึงปัจจัยหน้างาน', owner: r.gap ? 'ฝ่ายบัญชี / ไอที (ระบบส่งยอดจากสถานี)' : 'ผู้จัดการสถานี / ทีมปฏิบัติการ' });
       });
@@ -308,7 +346,8 @@ window.STAR = (function () {
   var F = {
     period: function () {
       var md = dayDate(MAXDAY), opts = [['lastmonth', 'เดือนล่าสุดที่ครบเดือน'], ['mtd', 'เดือนนี้ถึงวันข้อมูลล่าสุด (MTD)'], ['ytd', 'ตั้งแต่ต้นปี (YTD)']];
-      for (var m = md.getUTCMonth(); m >= 0; m--) opts.push(['m' + m, TH_MF[m] + ' ' + (md.getUTCFullYear() + 543) + (m === md.getUTCMonth() ? ' (ยังไม่จบเดือน)' : '')]);
+      var i1 = absM(MAXDAY), open = md.getUTCDate() !== new Date(Date.UTC(md.getUTCFullYear(), md.getUTCMonth() + 1, 0)).getUTCDate();
+      for (var i = i1; i >= absM(0); i--) { var y = Math.floor(i / 12), m = i % 12; opts.push(['m' + y + '-' + (m < 9 ? '0' : '') + (m + 1), TH_MF[m] + ' ' + (y + 543) + (i === i1 && open ? ' (ยังไม่จบเดือน)' : '')]); }
       opts.push(['custom', 'กำหนดเอง']);
       return { label: 'ช่วงเวลา', flex: '1 1 210px', options: function () { return opts; }, get: function () { return S.preset; }, set: function (v) { S.preset = v; } };
     },
@@ -339,7 +378,7 @@ window.STAR = (function () {
       return [['', 'ทุกสินค้า']].concat(Array.from(amt).filter(function (x) { return x[1] > 0; }).sort(function (a, b) { return b[1] - a[1]; }).map(function (x) { var p = P[x[0]]; return [p.co + '|' + p.id, p.co + ' · ' + p.name]; })); },
       get: function () { return S.product; }, set: function (v) { S.product = v; } }; },
     resetSales: function () { var d = defaults(); ['preset', 'cos', 'channel', 'station', 'biz', 'group', 'product'].forEach(function (k) { S[k] = d[k]; }); },
-    note: function () { var c = ctx(); return 'ช่วงที่เลือก ' + rangeLabelLong(c.a, c.b) + ' · เทียบกับ ' + (c.cp ? rangeLabelLong(c.cp[0], c.cp[1]) + (dayDate(c.a).getUTCDate() === 1 ? ' (ช่วงเดียวกันของเดือนก่อนหน้า)' : ' (ช่วงยาวเท่ากันก่อนหน้า)') : 'ไม่มี — ข้อมูลเริ่ม 1 ม.ค. 2569') + (c.partial ? ' · ⚠ ช่วงนี้ยังไม่จบเดือน' : ''); }
+    note: function () { var c = ctx(); return 'ช่วงที่เลือก ' + rangeLabelLong(c.a, c.b) + ' · เทียบกับ ' + (c.cp ? rangeLabelLong(c.cp[0], c.cp[1]) + (dayDate(c.a).getUTCDate() === 1 ? ' (ช่วงเดียวกันของเดือนก่อนหน้า)' : ' (ช่วงยาวเท่ากันก่อนหน้า)') : 'ไม่มี — ข้อมูลเริ่ม 1 ม.ค. 2569') + (c.partial ? ' · ⚠ ช่วงนี้ยังไม่จบเดือน' : '') + (gapText(c) ? ' · ⚠ ' + gapText(c) + (gapAdj(c) ? ' · ' + gapAdj(c) : '') : ''); }
   };
 
   /* ---------- CSV ---------- */
@@ -364,8 +403,8 @@ window.STAR = (function () {
     TH_M: TH_M, TH_MF: TH_MF, GROUPS: GROUPS, CH: CH, CO_TH: CO_TH, CO_COLOR: CO_COLOR, NONSALES_CONTACT: NONSALES_CONTACT,
     dayDate: dayDate, iso: iso, dayOf: dayOf, thDate: thDate, thMonth: thMonth, rangeLabel: rangeLabel, rangeLabelLong: rangeLabelLong, monthRange: monthRange,
     fmt: fmt, mb: mb, M2: M2, sgn: sgn, pct: pct, diffTxt: diffTxt, esc: esc,
-    applyPreset: applyPreset, comparePeriod: comparePeriod, lineOK: lineOK, sel: sel, sum: sum, groupBy: groupBy, grp: grp, co: co, unitLabel: unitLabel,
-    ctx: ctx, monthly: monthly, priceVolume: priceVolume, unitGaps: unitGaps, unitDaysIn: unitDaysIn, insights: insights,
+    applyPreset: applyPreset, lastFullMonth: lastFullMonth, comparePeriod: comparePeriod, lineOK: lineOK, sel: sel, sum: sum, groupBy: groupBy, grp: grp, co: co, unitLabel: unitLabel,
+    ctx: ctx, monthly: monthly, mWin: mWin, mIdx: mIdx, gapInfo: gapInfo, gapText: gapText, gapAdj: gapAdj, priceVolume: priceVolume, unitGaps: unitGaps, unitDaysIn: unitDaysIn, insights: insights,
     lpgRow: lpgRow, kgToLitre: kgToLitre, lpgLitreEq: lpgLitreEq, get lpg() { return X.lpg || null; },
     get unitLast() { return unitLast; },
     F: F, mountFilters: mountFilters, onChange: onChange, fire: fire, save: save, defaults: defaults, csv: csv, h: h
