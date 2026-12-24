@@ -21,7 +21,8 @@ P = lambda *a: os.path.join(ROOT, *a)
 SITES = [(re.compile(r'พระราม ?5'), ('STG', '0009')), 
          # รหัสร้าน 3925 = พิบูลสงคราม (ผู้ใช้ยืนยัน 24 ธ.ค. 2569) ชื่อในระบบ OR ไม่มีคำว่าพิบูล ลงท้ายแค่ "สตาร์ แก๊ส"
          (re.compile(r'^3925:|พิบูล|สตาร์ แก๊ส\s+\d{1,2}-\d{4}\s*$'), ('STG', '0023'))]
-MODES = {'DINE IN': 'shop', 'TAKE AWAY': 'shop', 'GRAB FOOD': 'grab', 'LINE MAN': 'lineman', 'SHOPEE FOOD': 'shopee'}
+# FOOD TRUCK = บิลหน้าร้านที่พนักงานกดประเภทผิด (ไม่กี่บิลต่อปี จ่ายหน้าร้าน)
+MODES = {'DINE IN': 'shop', 'TAKE AWAY': 'shop', 'FOOD TRUCK': 'shop', 'GRAB FOOD': 'grab', 'LINE MAN': 'lineman', 'SHOPEE FOOD': 'shopee'}
 BREW = ('กาแฟ', 'ชา', 'ช็อคโกแลต', 'นม', 'Juice & Smoothies', 'NPD')
 num = lambda v: 0.0 if v in (None, '') else float(str(v).replace(',', ''))
 die = lambda m: (print('✗ ' + m), sys.exit(1))
@@ -64,7 +65,10 @@ def by_hour(R, f):
         if abs(sum(num(r[i + 2]) for i, _ in hs) - v) > .01: die(f'{f}: {name} รายชั่วโมงรวมไม่เท่ายอดสรุป')
     foot = [r for r in R if r[0] == 'ยอดทั้งหมด'][0]; hv = [sum(o['vh'][j] for o in it.values()) for j in range(len(hs))]
     if abs(sum(o['v'] for o in it.values()) - num(foot[tot + 2])) > .01 or any(abs(hv[j] - num(foot[i + 2])) > .01 for j, (i, _) in enumerate(hs)): die(f'{f}: รวมรายการไม่เท่ายอดท้ายรายงาน')
-    return site(sites[0], f), ym_of(*m.group(2, 3)), {'hours': [int(h.split(':')[0]) for _, h in hs], 'items': [o for o in it.values() if o['v'] or o['k'] == 'brew' or 'นำแก้วมาเอง' in o['n']]}, num(foot[tot + 2])
+    I = lambda v: int(v) if v == int(v) else round(v, 2); by = lambda k: [I(sum(o['vh'][j] for o in it.values() if k is None or o['k'] == k)) for j in range(len(hs))]
+    own = sum(num(r[tot]) for r in R[3:] if r[1] and r[2] and 'นำแก้วมาเอง' in r[2])
+    return site(sites[0], f), ym_of(*m.group(2, 3)), {'hours': [int(h.split(':')[0]) for _, h in hs], 'hv': by(None), 'hb': by('bake'), 'own': I(own),
+        'items': [{'n': o['n'], 'g': o['g'], 'c': o['c'], 'k': 'brew', 'q': I(o['q']), 'v': I(o['v']), 'qh': [I(x) for x in o['qh']]} for o in it.values() if o['k'] == 'brew']}, num(foot[tot + 2])
 
 
 def channel(R, f):
@@ -148,7 +152,7 @@ def main():
             if cq and 'daily' in e:                      # กำไรแยกช่องทาง: ต้นทุนเฉลี่ยต่อหน่วยของแต่ละรหัส × จำนวนที่ขายในช่องทางนั้น
                 # ระดับความหวานบางรหัสมีต้นทุนติดลบเล็กน้อยและนับจำนวนต่างกันในสองรายงาน จึงเฉลี่ยต้นทุนรวมของรหัสตามจำนวนที่ขายจริงในแต่ละช่องทาง
                 tq = collections.Counter(); [tq.update(q) for q in cq.values()]
-                u = {o['id']: o['cost'] / tq[o['id']] for o in cs if tq[o['id']]}; miss = [o['n'] for o in cs if tq[o['id']] != o['q'] and abs(o['cost']) > 50]
+                u = {o['id']: o['cost'] / tq[o['id']] for o in cs if tq[o['id']]}; miss = [o['n'] for o in cs if o['k'] != 'add' and tq[o['id']] != o['q'] and abs(o['cost']) > 50]   # ช็อต/ท็อปปิ้งนับต่างกันได้สองสามหน่วย
                 if miss: die(f'{key[1]} {ym}: จำนวนในรายงานต้นทุนไม่ตรงกับรายงานตามช่องทาง: {miss[:5]}')
                 e['chan'] = {m: {'x': round(sum(r[5] for r in e['daily'] if r[1] == m), 2), 'cost': round(sum(q * u.get(c, 0) for c, q in cq[m].items()), 2), 'fee': round(fee.get((key[1], ym, m), 0), 2)} for m in cq}
                 if abs(sum(c['cost'] for c in e['chan'].values()) - tot) > 1: die(f'{key[1]} {ym}: ต้นทุนแยกช่องทางรวมไม่เท่ายอดรวม')

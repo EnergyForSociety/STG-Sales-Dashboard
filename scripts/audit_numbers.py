@@ -281,4 +281,23 @@ if fl:
         for m_, (x_, c_, f__, b__) in ch_.items(): l_ = x_ - c_ - f__; chk('POS กำไรช่องทาง ' + m_, True, f'{num(l_)} บาท' in X and f'เหลือ {l_ / x_ * 100:.1f}% ของยอดขาย · {num(l_ / b__, 1)} บาทต่อบิล' in X)
     for n_, v in mq.most_common(10): chk('POS เมนู ' + n_, True, n_ in X and num(v) in X and f'{v / C_ * 100:.1f}%' in X)
 
+# ---------- 10) แนวโน้มรายเดือนจาก POS: คำนวณจากไฟล์ต้นทุนและไฟล์รายบิลของทุกเดือน ----------
+if fl:
+    pm_ = {}                                              # (สาขา, เดือน) → เมนู → แก้ว
+    for k_, l_ in fl.items():
+        for h, W in l_:
+            if not h.startswith('รายงานต้นทุนตามสินค้า'): continue
+            iq = [str(z) for z in W[1]].index('จำนวน'); g_ = ''; o = pm_[bn_(h, W), k_] = C.Counter()
+            for r in W[2:]:
+                if str(r[0]).startswith('ชื่อกลุ่มสินค้า:'): g_ = str(r[0]).split(':', 1)[1].strip()
+                elif g_ in BR and r[0] and r[1] and isinstance(r[iq], (int, float)): o[re.sub(r'\s+', ' ', r[1]).strip()] += r[iq]
+    dm_ = lambda k: calendar.monthrange(*map(int, k))[1]; br_ = [b for b in {b for b, _ in pm_} if sum(1 for x in pm_ if x[0] == b) > 1]
+    if br_:
+        i_ = X.index('แนวโน้มรายเดือน'); XT = X[i_:X.index('อ่านจากเครื่อง POS ได้ว่า')]
+        for (b_, k_), o in sorted(pm_.items()):
+            if b_ in br_: chk(f'POS แนวโน้มแก้วต่อวัน {b_} {"-".join(k_)}', True, f'\n{num(sum(o.values()) / dm_(k_))}\n' in XT)
+        ks = sorted({k for b, k in pm_ if b in br_}); k1, k0 = ks[-1], ks[-2]; bb_ = [b for b in br_ if (b, k1) in pm_ and (b, k0) in pm_]
+        pdx = lambda k: {n_: sum(pm_[b, k][n_] for b in bb_) / dm_(k) for b in bb_ for n_ in pm_[b, k]}; a1, a0 = pdx(k1), pdx(k0); dl_ = sorted(((a1.get(n_, 0) - a0.get(n_, 0), n_) for n_ in set(a1) | set(a0)))
+        for d_, n_ in dl_[-5:] + dl_[:5]: chk('POS เมนูขึ้นลง ' + n_, True, f"\n{n_}\n{'+' if d_ > 0 else '−'}{num(abs(d_), 1)}\n{num(a0.get(n_, 0), 1)} → {num(a1.get(n_, 0), 1)} แก้วต่อวัน" in XT)
+
 print(f'ตรงกัน {ok} ข้อ · ไม่ตรง {len(bad)} ข้อ'); [print('  ✗', b) for b in bad]; sys.exit(1 if bad else 0)
