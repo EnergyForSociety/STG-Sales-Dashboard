@@ -224,7 +224,7 @@ if fl:
             for r in W:
                 if str(r[0]).startswith('SaleMode'): m_ = SH(r[0][10:].strip())
                 elif hasattr(r[0], 'year'): days.add(r[0]); bl[m_] += r[1]; bb[b_] += r[1]; bs_[b_] += r[W[1].index('ยอดชำระสุทธิ')]; bm_[b_, m_] += r[1]; bv_[m_] += r[W[1].index('ยอดชำระสุทธิ')]
-        elif W[1][0] == 'รหัสสินค้า':
+        elif W[1][0] == 'รหัสสินค้า' and not h.startswith('รายงานต้นทุน'):
             m_ = g_ = ''; mv[b_] = C.Counter()
             for r in W:
                 z_ = str(r[0])
@@ -244,16 +244,41 @@ if fl:
     N_ = calendar.monthrange(*map(int, max(fl)))[1]; C_ = sum(sum(q.values()) for q in Q.values())
     chk('POS แก้วรวม', True, num(C_) + ' แก้ว' in X and f'\n{num(C_ / N_)} แก้ว' in X)
     for b_, q in Q.items():
-        if len(Q) > 1: chk('POS แก้วต่อวัน ' + b_, True, f'{b_} {num(sum(q.values()) / N_)}' in X)
+        if len(Q) > 1: chk('POS แก้วต่อวัน ' + b_, True, f'{b_}: {num(sum(q.values()) / N_)}' in X)
         for h, v in q.items(): chk(f'POS แก้วช่วง {h} {b_}', True, f'\n{num(v / N_)}\n' in X)
     if hb_:
         B_ = sum(bl.values()); V_ = sum(bv_.values()); chk('POS จำนวนวันในรายงานบิล', N_, len(days)); chk('POS บิล', True, num(B_) + ' บิล' in X and f'\n{num(B_ / N_)} บิล' in X); chk('POS ต่อบิล', True, f'\n{num(V_ / B_, 1)} บาท' in X)
         for m_ in bl: nm_ = {'GRAB FOOD': 'Grab', 'SHOPEE FOOD': 'Shopee'}.get(m_, m_); chk('POS ช่องทาง ' + nm_, True, re.search(rf'\n{nm_}\n{re.escape(num(bv_[m_]))} บาท(?:\n[^\t\n]*)?\s+{re.escape(num(bl[m_]))}\s+{re.escape(num(bv_[m_] / bl[m_], 1))}\s+{num(bk[m_] / bl[m_] * 100)}\b', X) is not None)
     if len(bb) > 1:
-        for b_ in bb: chk('POS บิลต่อวันและยอดต่อบิล ' + b_, True, f'{b_} {num(bb[b_] / N_)}' in X and f'{b_} {num(bs_[b_] / bb[b_], 1)}' in X)
-        for (b_, m_), v in bm_.items(): chk(f'POS ต่อบิล {m_} {b_}', True, f'{b_} {num(mv[b_][m_] / v, 1)}' in X)
+        for b_ in bb: chk('POS บิลต่อวันและยอดต่อบิล ' + b_, True, f'{b_}: {num(bb[b_] / N_)}' in X and f'{b_}: {num(bs_[b_] / bb[b_], 1)}' in X)
+        for (b_, m_), v in bm_.items(): chk(f'POS ต่อบิล {m_} {b_}', True, f'{b_}: {num(mv[b_][m_] / v, 1)}' in X)
     if len(mv) > 1:
         lm = {b_: v['LINE MAN'] for b_, v in mv.items()}; chk('POS LINE MAN เทียบสาขา', True, all(f'{b_} ขาย {num(v)} บาท' in X and f'{v / sum(mv[b_].values()) * 100:.1f}%' in X for b_, v in lm.items()))
+    # กำไรต่อแก้วและกำไรแยกช่องทาง: อ่านรายงานต้นทุน รายงานตามช่องทาง และใบแจ้งหนี้คอมมิชชันใหม่ทั้งหมด
+    CS = {bn_(h, W): W for h, W in fl[max(fl)] if h.startswith('รายงานต้นทุนตามสินค้า')}
+    if CS:
+        mp = {}; ch_ = {}
+        for b_, W in CS.items():
+            H_ = [str(z) for z in W[1]]; a_ = lambda r, k: r[H_.index(k)] or 0; g_ = ''; cst = {}
+            for r in W[2:]:
+                if str(r[0]).startswith('ชื่อกลุ่มสินค้า:'): g_ = str(r[0]).split(':', 1)[1].strip()
+                elif r[0] and r[1] and isinstance(a_(r, 'จำนวน'), (int, float)) and not str(r[0]).startswith('ชื่อ') and re.match(r'\d', str(r[0])):
+                    cst[r[0]] = a_(r, 'ต้นทุน')
+                    if g_ in BR and a_(r, 'ต้นทุน'): z = mp.setdefault(re.sub(r'\s+', ' ', r[1]).strip(), [0, 0]); z[0] += a_(r, 'จำนวน'); z[1] += a_(r, 'กำไร')
+            it = [W2 for h2, W2 in fl[max(fl)] if W2[1][0] == 'รหัสสินค้า' and not h2.startswith('รายงานต้นทุน') and bn_(h2, W2) == b_][0]; m_ = ''; qx = {}; qt = C.Counter()
+            for r in it:
+                if str(r[0]).startswith('Sale Mode'): m_ = SH(str(r[0])[11:].strip())
+                elif r[10] == 'V': qx[m_, r[0]] = qx.get((m_, r[0]), 0) + r[3]; qt[r[0]] += r[3]
+            for (m_, id_), q in qx.items(): ch_.setdefault(m_, [0, 0, 0, 0])[1] += cst.get(id_, 0) * q / qt[id_] if qt[id_] else 0
+            bw = [W2 for h2, W2 in fl[max(fl)] if W2[1][0] == 'Date' and bn_(h2, W2) == b_][0]; m_ = ''
+            for r in bw:
+                if str(r[0]).startswith('SaleMode'): m_ = SH(r[0][10:].strip())
+                elif hasattr(r[0], 'year'): ch_[m_][0] += r[9]; ch_[m_][3] += r[1]
+            for f_ in glob.glob('raw/stg_delivery_fee_*.json'):
+                for r in json.load(open(f_, encoding='utf-8'))['result']:
+                    if r['issue_date'][:7] == '-'.join(max(fl)) and r['department'] == {'พระราม 5': '0009', 'พิบูลสงคราม': '0023'}[b_]: ch_[{'6134': 'GRAB FOOD', '6274': 'LINE MAN', '6151': 'SHOPEE FOOD'}[r['contact_id']]][2] += float(r['before_vat'])
+        for n_, (q, p_) in sorted(((n_, z) for n_, z in mp.items() if z[0] >= 2 * N_ * len(CS)), key=lambda t: -t[1][1] / t[1][0])[:10]: chk('POS กำไรต่อแก้ว ' + n_, True, re.search(rf'{re.escape(n_)}\s+{re.escape(num(p_ / q, 1))}\s+[\d.]+%\s+{re.escape(num(q))}\s+{re.escape(num(p_))}\b', X) is not None)
+        for m_, (x_, c_, f__, b__) in ch_.items(): l_ = x_ - c_ - f__; chk('POS กำไรช่องทาง ' + m_, True, f'{num(l_)} บาท' in X and f'เหลือ {l_ / x_ * 100:.1f}% ของยอดขาย · {num(l_ / b__, 1)} บาทต่อบิล' in X)
     for n_, v in mq.most_common(10): chk('POS เมนู ' + n_, True, n_ in X and num(v) in X and f'{v / C_ * 100:.1f}%' in X)
 
 print(f'ตรงกัน {ok} ข้อ · ไม่ตรง {len(bad)} ข้อ'); [print('  ✗', b) for b in bad]; sys.exit(1 if bad else 0)

@@ -5,6 +5,8 @@
   1) Sale Mix Report By Hour แบบ "Sales"           → เมนู แก้ว ช่วงเวลา
   2) รายงานตามประเภทการขาย มุมมอง "แสดงรายบิล"      → จำนวนบิลและยอดต่อช่องทางต่อวัน
   3) รายงานตามประเภทการขาย มุมมอง "แสดงรายสินค้า"   → สินค้าแต่ละกลุ่มขายผ่านช่องทางไหน
+  4) รายงานต้นทุนตามสินค้า                           → ต้นทุนตามสูตรของแต่ละเมนู (ไม่มีก็ได้)
+ค่าคอมมิชชันของแอปอ่านจาก raw/stg_delivery_fee_<ปี>.json (TRCloud get_x3_expense_report บัญชี 5201000 ของ Grab LINE MAN Shopee)
 ไฟล์แบบ Non Sales ถูกข้าม (เป็นการตัดสต๊อก ไม่ใช่ยอดขาย)
 
 ทุกไฟล์ต้องรวมรายการได้เท่ากับยอดรวมท้ายรายงาน และไฟล์ของสาขา/เดือนเดียวกันต้องรวมเท่ากัน ไม่เช่นนั้นหยุดทันที
@@ -80,17 +82,45 @@ def channel(R, f):
             if abs(sum(r[2 + j] for r in rows) - num(foot[ix[n]])) > .05: die(f'{f}: {n} รวมไม่เท่ายอดท้ายรายงาน')
         return key, ym, {'daily': rows}, num(foot[ix['ราคาสุทธิ']])
     if H[0] != 'รหัสสินค้า': die(f'{f}: ไม่รู้จักมุมมอง {H[:3]}')
-    iq, iv = H.index('จำนวน'), H.index('ราคาสุทธิ'); mode = g = None; o = {}
+    iq, iv = H.index('จำนวน'), H.index('ราคาสุทธิ'); mode = g = None; o = {}; cq = {}
     for r in R[2:]:
         a = r[0] if isinstance(r[0], str) else ''
         if a.startswith('Sale Mode:'): mode = MODES.get(a[10:].strip()) or die(f'{f}: ช่องทางใหม่ {a}')
         elif a.startswith('กลุ่มสินค้า:'): g = a[12:].strip()
         elif a and r[1] and isinstance(r[iq], (int, float)):
             x = o.setdefault(mode, {}).setdefault(kind(g), [0, 0]); x[0] += r[iq]; x[1] += r[iv]
+            cq.setdefault(mode, collections.Counter())[a] += r[iq]
     foot = [r for r in R[2:] if r[0] is None and r[1] is None and r[iv] not in (None, '')][-1]
     s = sum(x[1] for d in o.values() for x in d.values())
     if abs(s - num(foot[iv])) > .01: die(f'{f}: รวมรายการไม่เท่ายอดท้ายรายงาน')
-    return key, ym, {'mix': o}, s
+    return key, ym, {'mix': o, '_cq': cq}, s
+
+
+def cost(R, f):
+    """ต้นทุนตามสูตรในระบบ OR ต่อรหัสสินค้า · รายได้ในไฟล์นี้เป็นก่อน VAT"""
+    t = str(R[0][0]); m = re.search(r'(\d{1,2})-(\d{4})\s*$', t); H = [str(x or '') for x in R[1]]
+    if not m: die(f'{f}: อ่านเดือนจากหัวรายงานไม่ได้')
+    i = {n: H.index(n) for n in ('จำนวน', 'ราคาสุทธิ', 'รายได้', 'ต้นทุน')}; g = c = None; out = []
+    for r in R[2:]:
+        a = str(r[0] or '')
+        if a.startswith('ชื่อกลุ่มสินค้า:'): g = a[16:].strip()
+        elif a.startswith('ชื่อหมวดสินค้า:'): c = a[15:].strip()
+        elif a and r[1] and isinstance(r[i['จำนวน']], (int, float)): out.append({'id': a, 'n': re.sub(r'\s+', ' ', r[1]).strip(), 'g': g, 'c': c, 'k': kind(g), 'q': r[i['จำนวน']], 'v': r[i['ราคาสุทธิ']], 'x': r[i['รายได้']], 'cost': r[i['ต้นทุน']]})
+    foot = [r for r in R if 'รวมทั้งหมด' in [str(x).strip() for x in r]][0]
+    for k, n in (('v', 'ราคาสุทธิ'), ('x', 'รายได้'), ('cost', 'ต้นทุน')):
+        if abs(sum(o[k] for o in out) - num(foot[i[n]])) > .05: die(f'{f}: {n} รวมไม่เท่ายอดท้ายรายงาน')
+    return site(t, f), ym_of(*m.groups()), {'_cost': out}, num(foot[i['ราคาสุทธิ']])
+
+
+def fees():
+    """ค่าคอมมิชชันก่อน VAT ต่อ (แผนก, เดือน, แอป) จากใบแจ้งหนี้ของแต่ละแอปที่บัญชีบันทึก"""
+    who = (('แกร็บ', 'grab'), ('ไลน์แมน', 'lineman'), ('ช้อปปี้', 'shopee')); o = collections.defaultdict(float)
+    for f in glob.glob(P('raw', 'stg_delivery_fee_*.json')):
+        for r in json.load(open(f, encoding='utf-8'))['result']:
+            if r['status'] in ('Cancel',) or 'Amazon' not in r['description']: continue
+            k = [v for n, v in who if n in r['organization']]
+            if k: o[r['department'], r['issue_date'][:7], k[0]] += float(r['before_vat'])
+    return o
 
 
 def main():
@@ -100,6 +130,7 @@ def main():
         if t.startswith('Non Sales'): print(f'– ข้าม {b}: เป็นแบบ Non Sales (ต้องเลือก Sales)'); continue
         if t.startswith('Sales Mix Hourly'): r = by_hour(R, b)
         elif t.startswith('รายงานตามประเภทการขาย'): r = channel(R, b)
+        elif t.startswith('รายงานต้นทุนตามสินค้า'): r = cost(R, b)
         else: die(f'{b}: ไม่รู้จักรายงาน "{t[:60]}"')
         key, ym, part, tot = r; e = out.setdefault((key, ym), {'co': key[0], 'dept': key[1], 'ym': ym})
         if set(part) & set(e): die(f'{b}: มีไฟล์รายงานชนิดเดียวกันของสาขาและเดือนนี้แล้ว')
@@ -109,7 +140,19 @@ def main():
         out[k]['net'] = next(iter(d.values()))
     M = json.load(open(P('data', 'model.json'), encoding='utf-8')); ep = datetime.date.fromisoformat(M['meta']['epoch'])
     uix = {(u['company'], u['dept_code']): i for i, u in enumerate(M['units'])}
+    fee = fees()
     for (key, ym), e in out.items():
+        cs, cq = e.pop('_cost', None), e.pop('_cq', None)
+        if cs:
+            e['menu_cost'] = [{k: (round(v, 2) if k in ('x', 'cost') else v) for k, v in o.items() if k in ('n', 'g', 'q', 'x', 'cost')} for o in cs if o['k'] == 'brew']; tot = sum(o['cost'] for o in cs)
+            if cq and 'daily' in e:                      # กำไรแยกช่องทาง: ต้นทุนเฉลี่ยต่อหน่วยของแต่ละรหัส × จำนวนที่ขายในช่องทางนั้น
+                # ระดับความหวานบางรหัสมีต้นทุนติดลบเล็กน้อยและนับจำนวนต่างกันในสองรายงาน จึงเฉลี่ยต้นทุนรวมของรหัสตามจำนวนที่ขายจริงในแต่ละช่องทาง
+                tq = collections.Counter(); [tq.update(q) for q in cq.values()]
+                u = {o['id']: o['cost'] / tq[o['id']] for o in cs if tq[o['id']]}; miss = [o['n'] for o in cs if tq[o['id']] != o['q'] and abs(o['cost']) > 50]
+                if miss: die(f'{key[1]} {ym}: จำนวนในรายงานต้นทุนไม่ตรงกับรายงานตามช่องทาง: {miss[:5]}')
+                e['chan'] = {m: {'x': round(sum(r[5] for r in e['daily'] if r[1] == m), 2), 'cost': round(sum(q * u.get(c, 0) for c, q in cq[m].items()), 2), 'fee': round(fee.get((key[1], ym, m), 0), 2)} for m in cq}
+                if abs(sum(c['cost'] for c in e['chan'].values()) - tot) > 1: die(f'{key[1]} {ym}: ต้นทุนแยกช่องทางรวมไม่เท่ายอดรวม')
+                if not all(c['fee'] for m, c in e['chan'].items() if m != 'shop'): print(f'  ! {key[1]} {ym}: ยังไม่มีค่าคอมมิชชันบางแอปใน TRCloud จึงไม่แสดงกำไรแยกช่องทาง'); del e['chan']
         tr = collections.Counter()
         for l in M['lines']:
             if l[2] == uix.get(key) and M['products'][l[3]]['include']:
@@ -120,7 +163,7 @@ def main():
             pos = collections.Counter()
             for r in e['daily']: pos[r[0]] += r[4]
             ds = sorted(set(pos) | set(tr)); e['recon'] = {'days': len(ds), 'diff': [[d, round(tr[d] - pos[d], 2)] for d in ds if abs(tr[d] - pos[d]) >= 1]}
-        print(f"✓ {key[1]} {ym}: POS {e['net']:,.2f} · TRCloud รวม VAT {e['tr']:,.2f} · ต่าง {e['tr'] - e['net']:,.2f}" + (f" · ต่าง {len(e['recon']['diff'])} จาก {e['recon']['days']} วัน" if 'recon' in e else '') + ' · มี ' + ', '.join(k for k in ('items', 'daily', 'mix') if k in e))
+        print(f"✓ {key[1]} {ym}: POS {e['net']:,.2f} · TRCloud รวม VAT {e['tr']:,.2f} · ต่าง {e['tr'] - e['net']:,.2f}" + (f" · ต่าง {len(e['recon']['diff'])} จาก {e['recon']['days']} วัน" if 'recon' in e else '') + ' · มี ' + ', '.join(k for k in ('items', 'daily', 'mix', 'menu_cost', 'chan') if k in e))
     json.dump({'rows': [out[k] for k in sorted(out, key=lambda k: (k[1], k[0]))]}, open(P('data', 'orpos.json'), 'w', encoding='utf-8'), ensure_ascii=False)
     print(f'บันทึก data/orpos.json · {len(out)} สาขา-เดือน')
 
