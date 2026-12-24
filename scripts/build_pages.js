@@ -39,11 +39,12 @@ fs.mkdirSync(out, { recursive: true });
 fs.writeFileSync(path.join(out, 'pages.json'), JSON.stringify({ order, titles, pages }));
 // ข้อมูลประกอบที่หน้าเว็บใช้คำนวณตามตัวกรอง: model.json (scripts/build_model.py) + ไฟล์จาก design/data
 // wc.json มาจาก scripts/build_wc.py (ลูกหนี้/เจ้าหนี้รายเอกสาร) · ที่เหลือมาจาก design/data
-const extra = { station_pl: null, strat: null, wc: null, stock: null, lpg: null, maint: null, ops: null, yoy: null, projects: null, ptbi: null, fin: null };
+const extra = { station_pl: null, strat: null, wc: null, stock: null, lpg: null, maint: null, ops: null, yoy: null, projects: null, ptbi: null, fin: null, orpos: null };
 for (const [k, f] of Object.entries(extra)) if (f) fs.copyFileSync(path.join(ROOT, 'design', 'data', f), path.join(out, k + '.json'));
 if (!fs.existsSync(path.join(out, 'projects.json'))) { console.error('ไม่พบ data/projects.json — รัน python3 scripts/import_projects.py ก่อน (ดู docs/PROJECT-PAGE.md)'); process.exit(1); }
 if (!fs.existsSync(path.join(out, 'ptbi.json'))) { console.error('ไม่พบ data/ptbi.json — รัน python3 scripts/import_ptbi.py ก่อน (ดู docs/PTBI-DATA-INTEGRATION.md)'); process.exit(1); }
 for (const [k, sc] of [['station_pl', 'build_station_pl.py'], ['strat', 'build_monthly.py'], ['ops', 'build_monthly.py'], ['yoy', 'build_monthly.py']]) if (!fs.existsSync(path.join(out, k + '.json'))) { console.error('ไม่พบ data/' + k + '.json — รัน python3 scripts/' + sc + ' ก่อน'); process.exit(1); }
+if (!fs.existsSync(path.join(out, 'orpos.json'))) { console.error('ไม่พบ data/orpos.json — รัน python3 scripts/import_or_pos.py ก่อน (ไม่มีไฟล์ใน raw/or_pos/ ก็รันได้)'); process.exit(1); }
 if (!fs.existsSync(path.join(out, 'fin.json'))) { console.error('ไม่พบ data/fin.json — รัน python3 scripts/build_fin.py ก่อน (ดู docs/FINANCE-PAGE.md)'); process.exit(1); }
 if (!fs.existsSync(path.join(out, 'maint.json'))) { console.error('ไม่พบ data/maint.json — รัน python3 scripts/import_maintenance.py raw/<ไฟล์ Factorium>.xlsx ก่อน'); process.exit(1); }
 if (!fs.existsSync(path.join(out, 'lpg.json'))) { console.error('ไม่พบ data/lpg.json — รัน python3 scripts/build_lpg.py ก่อน'); process.exit(1); }

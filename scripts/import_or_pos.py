@@ -1,0 +1,129 @@
+#!/usr/bin/env python3
+"""นำเข้าไฟล์ Export จากเครื่อง POS Café Amazon (web portal ของ OR) → data/orpos.json
+
+อ่านทุกไฟล์ .xlsx ใน raw/or_pos/ (โฟลเดอร์นี้ห้ามขึ้น Git) แล้วดูชนิดรายงานจากหัวตารางเอง ชื่อไฟล์ตั้งอย่างไรก็ได้
+  1) Sale Mix Report By Hour แบบ "Sales"           → เมนู แก้ว ช่วงเวลา
+  2) รายงานตามประเภทการขาย มุมมอง "แสดงรายบิล"      → จำนวนบิลและยอดต่อช่องทางต่อวัน
+  3) รายงานตามประเภทการขาย มุมมอง "แสดงรายสินค้า"   → สินค้าแต่ละกลุ่มขายผ่านช่องทางไหน
+ไฟล์แบบ Non Sales ถูกข้าม (เป็นการตัดสต๊อก ไม่ใช่ยอดขาย)
+
+ทุกไฟล์ต้องรวมรายการได้เท่ากับยอดรวมท้ายรายงาน และไฟล์ของสาขา/เดือนเดียวกันต้องรวมเท่ากัน ไม่เช่นนั้นหยุดทันที
+จากนั้นเทียบรายวันกับยอดที่บัญชีบันทึกใน TRCloud (data/model.json) และเก็บผลต่างไว้แสดงบนหน้าเว็บ
+ไม่นำชื่อผู้ Export หรือข้อมูลสมาชิกเข้า data/ · ยอดทั้งหมดเป็นยอดรวม VAT ตามเครื่อง POS
+"""
+import collections, datetime, glob, json, os, re, sys
+import openpyxl
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+P = lambda *a: os.path.join(ROOT, *a)
+SITES = [(re.compile(r'พระราม ?5'), ('STG', '0009')), 
+         # รหัสร้าน 3925 = พิบูลสงคราม (ผู้ใช้ยืนยัน 24 ธ.ค. 2569) ชื่อในระบบ OR ไม่มีคำว่าพิบูล ลงท้ายแค่ "สตาร์ แก๊ส"
+         (re.compile(r'^3925:|พิบูล|สตาร์ แก๊ส\s+\d{1,2}-\d{4}\s*$'), ('STG', '0023'))]
+MODES = {'DINE IN': 'shop', 'TAKE AWAY': 'shop', 'GRAB FOOD': 'grab', 'LINE MAN': 'lineman', 'SHOPEE FOOD': 'shopee'}
+BREW = ('กาแฟ', 'ชา', 'ช็อคโกแลต', 'นม', 'Juice & Smoothies', 'NPD')
+num = lambda v: 0.0 if v in (None, '') else float(str(v).replace(',', ''))
+die = lambda m: (print('✗ ' + m), sys.exit(1))
+
+
+def kind(g):
+    """brew = เครื่องดื่มชง (1 รายการ = 1 แก้ว) · bake = เบเกอรี่/ของว่าง · add = ช็อต/ท็อปปิ้ง/ตัวเลือก · free = ของแจกและหมายเหตุ · oth = ที่เหลือ"""
+    if g in BREW: return 'brew'
+    if g == 'Additional': return 'add'
+    if g in ('Other', 'Other Menu') or 'เพื่อแจก' in g: return 'free'
+    if re.search(r'Bakery|เบเกอรี|โอ้กะจู๋', g): return 'bake'
+    return 'oth'
+
+
+def site(txt, f):
+    for rx, k in SITES:
+        if rx.search(txt): return k
+    die(f'{f}: ไม่รู้จักสาขา "{txt[:80]}" — เพิ่มใน SITES')
+
+
+def ym_of(m, y): return f'{int(y) - (543 if int(y) > 2400 else 0)}-{int(m):02d}'
+
+
+def by_hour(R, f):
+    m = re.search(r'\((\d\d)-(\d\d)-(\d{4}) - (\d\d)-(\d\d)-(\d{4})\)', R[0][0])
+    if not m or m.group(2, 3) != m.group(5, 6): die(f'{f}: ช่วงวันที่ต้องอยู่ในเดือนเดียว ({R[0][0]})')
+    cols = [(i, v) for i, v in enumerate(R[1]) if i >= 4 and v]; tot = cols[-1][0]; hs = cols[:-1]
+    if [str(R[2][tot + j]) for j in range(3)] != ['จำนวน', 'ส่วนลด', 'ราคาสุทธิ']: die(f'{f}: หัวคอลัมน์เปลี่ยน')
+    sites = [r[0] for r in R[3:] if isinstance(r[0], str) and re.match(r'\d+:', r[0])]
+    if len(sites) != 1: die(f'{f}: ต้องมีสาขาเดียวต่อไฟล์')
+    it = collections.OrderedDict(); disc = 0
+    for r in R[3:]:
+        if not (r[1] and r[2]): continue
+        q, d, v = (num(r[tot + j]) for j in range(3)); disc += d; k = kind(r[0])
+        if k in ('free',) and not v: continue
+        name = re.sub(r'\s*\(C\)\s*$', '', re.sub(r'\s+', ' ', r[2]).strip()); key = (r[0], r[1], name)
+        o = it.setdefault(key, {'g': r[0], 'c': r[1], 'n': name, 'k': k, 'q': 0, 'v': 0, 'qh': [0] * len(hs), 'vh': [0] * len(hs)})
+        o['q'] += q; o['v'] += v
+        for j, (i, _) in enumerate(hs): o['qh'][j] += num(r[i]); o['vh'][j] += num(r[i + 2])
+        if abs(sum(num(r[i + 2]) for i, _ in hs) - v) > .01: die(f'{f}: {name} รายชั่วโมงรวมไม่เท่ายอดสรุป')
+    foot = [r for r in R if r[0] == 'ยอดทั้งหมด'][0]; hv = [sum(o['vh'][j] for o in it.values()) for j in range(len(hs))]
+    if abs(sum(o['v'] for o in it.values()) - num(foot[tot + 2])) > .01 or any(abs(hv[j] - num(foot[i + 2])) > .01 for j, (i, _) in enumerate(hs)): die(f'{f}: รวมรายการไม่เท่ายอดท้ายรายงาน')
+    return site(sites[0], f), ym_of(*m.group(2, 3)), {'hours': [int(h.split(':')[0]) for _, h in hs], 'items': [o for o in it.values() if o['v'] or o['k'] == 'brew' or 'นำแก้วมาเอง' in o['n']]}, num(foot[tot + 2])
+
+
+def channel(R, f):
+    t = R[0][0]; m = re.search(r'(\d{1,2})-(\d{4})\s*$', t)
+    if not m: die(f'{f}: อ่านเดือนจากหัวรายงานไม่ได้')
+    key = site(t, f); ym = ym_of(*m.groups()); H = [str(x or '') for x in R[1]]
+    if H[0] == 'Date':                                   # แสดงรายบิล
+        ix = {n: H.index(n) for n in ('จำนวนบิล', 'ส่วนลด', 'ราคาสุทธิ', 'ราคาก่อนรวมภาษี')}; mode = None; rows = []
+        for r in R[2:]:
+            if isinstance(r[0], str) and r[0].startswith('SaleMode:'):
+                mode = MODES.get(r[0][9:].strip()) or die(f'{f}: ช่องทางใหม่ {r[0]}')
+            elif isinstance(r[0], datetime.datetime): rows.append([r[0].strftime('%Y-%m-%d'), mode] + [num(r[ix[n]]) for n in ix])
+        foot = [r for r in R if isinstance(r[0], str) and r[0].strip() == 'รวมทั้งหมด'][0]
+        for j, n in enumerate(ix):
+            if abs(sum(r[2 + j] for r in rows) - num(foot[ix[n]])) > .05: die(f'{f}: {n} รวมไม่เท่ายอดท้ายรายงาน')
+        return key, ym, {'daily': rows}, num(foot[ix['ราคาสุทธิ']])
+    if H[0] != 'รหัสสินค้า': die(f'{f}: ไม่รู้จักมุมมอง {H[:3]}')
+    iq, iv = H.index('จำนวน'), H.index('ราคาสุทธิ'); mode = g = None; o = {}
+    for r in R[2:]:
+        a = r[0] if isinstance(r[0], str) else ''
+        if a.startswith('Sale Mode:'): mode = MODES.get(a[10:].strip()) or die(f'{f}: ช่องทางใหม่ {a}')
+        elif a.startswith('กลุ่มสินค้า:'): g = a[12:].strip()
+        elif a and r[1] and isinstance(r[iq], (int, float)):
+            x = o.setdefault(mode, {}).setdefault(kind(g), [0, 0]); x[0] += r[iq]; x[1] += r[iv]
+    foot = [r for r in R[2:] if r[0] is None and r[1] is None and r[iv] not in (None, '')][-1]
+    s = sum(x[1] for d in o.values() for x in d.values())
+    if abs(s - num(foot[iv])) > .01: die(f'{f}: รวมรายการไม่เท่ายอดท้ายรายงาน')
+    return key, ym, {'mix': o}, s
+
+
+def main():
+    out, tots = {}, collections.defaultdict(dict)
+    for f in sorted(glob.glob(P('raw', 'or_pos', '*.xlsx'))):
+        b = os.path.basename(f); R = list(openpyxl.load_workbook(f, data_only=True).worksheets[0].iter_rows(values_only=True)); t = str(R[0][0])
+        if t.startswith('Non Sales'): print(f'– ข้าม {b}: เป็นแบบ Non Sales (ต้องเลือก Sales)'); continue
+        if t.startswith('Sales Mix Hourly'): r = by_hour(R, b)
+        elif t.startswith('รายงานตามประเภทการขาย'): r = channel(R, b)
+        else: die(f'{b}: ไม่รู้จักรายงาน "{t[:60]}"')
+        key, ym, part, tot = r; e = out.setdefault((key, ym), {'co': key[0], 'dept': key[1], 'ym': ym})
+        if set(part) & set(e): die(f'{b}: มีไฟล์รายงานชนิดเดียวกันของสาขาและเดือนนี้แล้ว')
+        e.update(part); tots[key, ym][b] = tot
+    for k, d in tots.items():
+        if max(d.values()) - min(d.values()) > .01: die(f'{k}: ไฟล์คนละรายงานรวมไม่เท่ากัน {d}')
+        out[k]['net'] = next(iter(d.values()))
+    M = json.load(open(P('data', 'model.json'), encoding='utf-8')); ep = datetime.date.fromisoformat(M['meta']['epoch'])
+    uix = {(u['company'], u['dept_code']): i for i, u in enumerate(M['units'])}
+    for (key, ym), e in out.items():
+        tr = collections.Counter()
+        for l in M['lines']:
+            if l[2] == uix.get(key) and M['products'][l[3]]['include']:
+                d = (ep + datetime.timedelta(days=l[0])).isoformat()
+                if d[:7] == ym: tr[d] += l[7] + l[VAT]
+        e['tr'] = round(sum(tr.values()), 2); e['days'] = len({r[0] for r in e['daily']}) if 'daily' in e else len(tr)
+        if 'daily' in e:
+            pos = collections.Counter()
+            for r in e['daily']: pos[r[0]] += r[4]
+            ds = sorted(set(pos) | set(tr)); e['recon'] = {'days': len(ds), 'diff': [[d, round(tr[d] - pos[d], 2)] for d in ds if abs(tr[d] - pos[d]) >= 1]}
+        print(f"✓ {key[1]} {ym}: POS {e['net']:,.2f} · TRCloud รวม VAT {e['tr']:,.2f} · ต่าง {e['tr'] - e['net']:,.2f}" + (f" · ต่าง {len(e['recon']['diff'])} จาก {e['recon']['days']} วัน" if 'recon' in e else '') + ' · มี ' + ', '.join(k for k in ('items', 'daily', 'mix') if k in e))
+    json.dump({'rows': [out[k] for k in sorted(out, key=lambda k: (k[1], k[0]))]}, open(P('data', 'orpos.json'), 'w', encoding='utf-8'), ensure_ascii=False)
+    print(f'บันทึก data/orpos.json · {len(out)} สาขา-เดือน')
+
+
+VAT = 13   # ตำแหน่ง vat ใน model.json (meta.line_fields)
+if __name__ == '__main__': main()

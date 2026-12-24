@@ -184,4 +184,67 @@ for f in glob.glob(P('raw', 'ptbi', 'ST*.json')):
         if len(z) > 5: s_ += float(z[1] or 0); bills += int(float(z[5] or 0))
 chk('Power BI ยอดขาย', num(s_ / 1e6, 2), re.sub(r'[^\d.,]', '', after('PTBusinessIntelligence|def', 'ยอดขายก่อนส่วนลด'))); chk('Power BI จำนวนบิล', True, num(bills) in D['PTBusinessIntelligence|def'])
 
+# ---------- 8) Café Amazon ----------
+AZ = {k: s for k, s in st.items() if s['unit_name'] == 'Café Amazon'}; T = D['CafeAmazon|def']; az = [x for x in R if (x[0], x[1]) in AZ]
+ch = lambda x: x[9]['customer_organization']; bv = lambda x: x[9]['product_id'] == 'FG-Beverage'
+S1 = lambda z, f=lambda x: True: sum(x[3] for x in az if inr(x, z) and f(x))
+chk('Amazon ยอดขาย', True, num(S1(cur) / 1e6, 2) in after('CafeAmazon|def', 'ยอดขายรวม') and pc(S1(cur), S1(prv)) in T)
+dv = lambda x: bv(x) and re.search('Grab|LINE MAN|SHOPEE', ch(x)); chk('Amazon เดลิเวอรี', True, f'{S1(cur, dv)/S1(cur, bv)*100:.1f}' in after('CafeAmazon|def', 'เดลิเวอรี (Grab') and num(S1(cur, dv)) in T)
+for lab, pat in (('App', '-App$'), ('Grab', 'Grab'), ('LINE MAN', 'LINE MAN'), ('Shopee', 'SHOPEE'), ('เงินสด', 'เงินสด'), ('EDC', 'EDC')):
+    f = lambda x: bv(x) and re.search(pat, ch(x)); chk('Amazon ช่องทาง ' + lab, True, f'{num(S1(cur, f))}\n' in re.sub(r'\n+', '\n', T) and pc(S1(cur, f), S1(prv, f)) in T)
+for k, s in AZ.items():
+    f = lambda x: x[1] == k[1]; nd = len({x[2] for x in az if inr(x, cur) and f(x)}); chk('Amazon สาขา ' + s['station_name'], True, num(S1(cur, f)) in T and num(S1(cur, f) / nd) in T and pc(S1(cur, f), S1(prv, f)) in T)
+    for w in range(7):
+        dd = {x[2] for x in az if inr(x, cur) and f(x) and datetime.date.fromisoformat(x[2]).weekday() == w}; v = sum(x[3] for x in az if x[2] in dd and f(x)) / len(dd); chk(f"Amazon {s['station_name']} วันที่ {w}", True, num(v / 1000, 1) in T)
+
+# ---------- 9) Café Amazon จากเครื่อง POS (อ่านไฟล์ Export ซ้ำด้วยวิธีคนละแบบกับ import_or_pos.py) ----------
+import openpyxl
+nn = lambda v: float(str(v or 0).replace(',', '')); fl = {}
+for f in glob.glob(os.path.join('raw', 'or_pos', '*.xlsx')):
+    W = [list(r) for r in openpyxl.load_workbook(f, data_only=True).worksheets[0].iter_rows(values_only=True)]; h = str(W[0][0])
+    mk_ = re.search(r'(\d\d)-(\d{4})\)?\s*$', h); fl.setdefault((mk_.group(2), mk_.group(1)), []).append((h, W))
+if fl:
+    sec = lambda v: D['CafeAmazon|' + v][D['CafeAmazon|' + v].index('จากเครื่อง POS ·'):D['CafeAmazon|' + v].index('ลูกค้าสั่งผ่านช่องทางไหน')]
+    X = re.sub(r'\n+', '\n', sec('def')); BR = ('กาแฟ', 'ชา', 'ช็อคโกแลต', 'นม', 'Juice & Smoothies', 'NPD'); SH = lambda m: 'หน้าร้าน' if m in ('DINE IN', 'TAKE AWAY') else m
+    bn_ = lambda h, W: 'พิบูลสงคราม' if '3925:' in str(W[3][0]) or ('ลิ้มพระราม5' not in h and not h.startswith('Sales Mix')) else 'พระราม 5'
+    Q = {}; mq = C.Counter(); bl = C.Counter(); bv_ = C.Counter(); bk = C.Counter(); bb = C.Counter(); bs_ = C.Counter(); bm_ = C.Counter(); mv = {}; days = set(); hb_ = set()
+    for h, W in fl[max(fl)]:
+        if W[1][0] == 'Date': hb_.add(bn_(h, W))
+    for h, W in fl[max(fl)]:
+        b_ = bn_(h, W)
+        if h.startswith('Sales Mix'):
+            q = Q[b_] = C.Counter()
+            for r in W:                                   # ใช้แถวยอดรวมกลุ่มของรายงาน ไม่ใช่รวมรายเมนู
+                if str(r[0]).startswith('ยอดรวม ') and str(r[0])[7:] in BR:
+                    for j in range(4, len(r) - 3, 3): q[W[1][j]] += nn(r[j])
+                if r[0] in BR and r[2]: mq[re.sub(r'\s*\(C\)\s*$', '', r[2]).strip()] += nn(r[-3])
+        elif W[1][0] == 'Date':
+            m_ = ''
+            for r in W:
+                if str(r[0]).startswith('SaleMode'): m_ = SH(r[0][10:].strip())
+                elif hasattr(r[0], 'year'): days.add(r[0]); bl[m_] += r[1]; bb[b_] += r[1]; bs_[b_] += r[W[1].index('ยอดชำระสุทธิ')]; bm_[b_, m_] += r[1]; bv_[m_] += r[W[1].index('ยอดชำระสุทธิ')]
+        elif W[1][0] == 'รหัสสินค้า':
+            m_ = g_ = ''; mv[b_] = C.Counter()
+            for r in W:
+                z_ = str(r[0])
+                if z_.startswith('Sale Mode'): m_ = SH(z_[11:].strip())
+                elif z_.startswith('กลุ่มสินค้า'): g_ = z_
+                elif r[10] == 'V':
+                    mv[b_][m_] += r[8]
+                    if b_ in hb_ and re.search('Bakery|เบเกอรี|โอ้กะจู๋', g_): bk[m_] += r[3]
+    N_ = calendar.monthrange(*map(int, max(fl)))[1]; C_ = sum(sum(q.values()) for q in Q.values())
+    chk('POS แก้วรวม', True, num(C_) + ' แก้ว' in X and f'\n{num(C_ / N_)} แก้ว' in X)
+    for b_, q in Q.items():
+        if len(Q) > 1: chk('POS แก้วต่อวัน ' + b_, True, f'{b_} {num(sum(q.values()) / N_)}' in X)
+        for h, v in q.items(): chk(f'POS แก้วช่วง {h} {b_}', True, f'\n{num(v / N_)}\n' in X)
+    if hb_:
+        B_ = sum(bl.values()); V_ = sum(bv_.values()); chk('POS จำนวนวันในรายงานบิล', N_, len(days)); chk('POS บิล', True, num(B_) + ' บิล' in X and f'\n{num(B_ / N_)} บิล' in X); chk('POS ต่อบิล', True, f'\n{num(V_ / B_, 1)} บาท' in X)
+        for m_ in bl: nm_ = {'GRAB FOOD': 'Grab', 'SHOPEE FOOD': 'Shopee'}.get(m_, m_); chk('POS ช่องทาง ' + nm_, True, re.search(rf'\n{nm_}\n{re.escape(num(bv_[m_]))} บาท(?:\n[^\t\n]*)?\s+{re.escape(num(bl[m_]))}\s+{re.escape(num(bv_[m_] / bl[m_], 1))}\s+{num(bk[m_] / bl[m_] * 100)}\b', X) is not None)
+    if len(bb) > 1:
+        for b_ in bb: chk('POS บิลต่อวันและยอดต่อบิล ' + b_, True, f'{b_} {num(bb[b_] / N_)}' in X and f'{b_} {num(bs_[b_] / bb[b_], 1)}' in X)
+        for (b_, m_), v in bm_.items(): chk(f'POS ต่อบิล {m_} {b_}', True, f'{b_} {num(mv[b_][m_] / v, 1)}' in X)
+    if len(mv) > 1:
+        lm = {b_: v['LINE MAN'] for b_, v in mv.items()}; chk('POS LINE MAN เทียบสาขา', True, all(f'{b_} ขาย {num(v)} บาท' in X and f'{v / sum(mv[b_].values()) * 100:.1f}%' in X for b_, v in lm.items()))
+    for n_, v in mq.most_common(10): chk('POS เมนู ' + n_, True, n_ in X and num(v) in X and f'{v / C_ * 100:.1f}%' in X)
+
 print(f'ตรงกัน {ok} ข้อ · ไม่ตรง {len(bad)} ข้อ'); [print('  ✗', b) for b in bad]; sys.exit(1 if bad else 0)

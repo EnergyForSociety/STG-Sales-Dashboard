@@ -12,7 +12,7 @@ srv.listen(8098,async()=>{const b=await chromium.launch();const p=await b.newPag
  const out={}; const go=async(pg,tag,fn)=>{await p.evaluate(h=>{location.hash='#/'+h;},pg);await p.waitForTimeout(500);if(fn){await p.evaluate(fn);await p.waitForTimeout(500);}await p.waitForTimeout(1900);
   out[pg+'|'+tag]=await p.evaluate(()=>{const ss=[...document.querySelectorAll('#dc-root select,#dc-root nav')];ss.forEach(e=>e.style.display='none');const t=document.getElementById('dc-root').innerText;ss.forEach(e=>e.style.display='');return t;});if (shots) await p.screenshot({path:path.join(shots,'a_'+pg+'_'+tag+'.png'),fullPage:true});};
  if (shots) fs.mkdirSync(shots,{recursive:true});
- for(const g of ['Main','Products','Stations','Wholesale','Profit','Cash','Strategy','Ops','Maint','Issues','Project','Finance','PTBusinessIntelligence']) await go(g,'def');
+ for(const g of ['Main','Products','Stations','Wholesale','Profit','Cash','Strategy','Ops','Maint','Issues','Project','Finance','PTBusinessIntelligence','CafeAmazon']) await go(g,'def');
  await go('Main','mtd',"STAR.S.preset='mtd';STAR.fire()"); await go('Wholesale','mtd'); await go('Main','ytd',"STAR.S.preset='ytd';STAR.fire()"); await go('Stations','ytd'); await go('Products','ytd');
  await go('Main','sep',"STAR.S.preset='m2026-09';STAR.fire()"); await p.evaluate("STAR.S.preset='lastmonth';STAR.fire()");
  await go('Profit','oct',"STAR.S.plMonth='2026-10';STAR.fire()"); await go('Profit','octSTP',"STAR.S.plCo='STP';STAR.fire()");

@@ -1836,15 +1836,21 @@ window.STAR_PAGES = (function () {
         var gf = T ? Math.max(0, gT / T) : 0, gfc = Math.min(gf, 1), ef = T && mtd ? Math.min(TTD / T, 1) : null;
         var arcPt = function (f, r) { var a = Math.PI * (1 - f); return (100 + r * Math.cos(a)).toFixed(2) + ',' + (100 - r * Math.sin(a)).toFixed(2); };
         var aheadV = T ? gT - (mtd ? TTD : T) : null, endW = single ? 'เดือน' : 'ช่วง';
-        var gg = { on: !!T, sub: T ? period + ' · ' + tgt.length + ' สาขาที่มีเป้า' : 'ไม่มีเป้าในสาขาที่เลือก', d: gfc > 0 ? 'M20,100 A80,80 0 0 1 ' + arcPt(gfc, 80) : '', color: aheadV != null && aheadV >= 0 ? '#1E7A46' : '#B42318',
+        /* เป้าของเดือนที่ Power BI ไม่มียอดขาย ไม่ถูกนับใน T — บอกไว้ใต้เกจ เพื่อไม่ให้อ่านเป็นเป้าเต็มของทุกสาขา */
+        var exS = 0, exB = {}, exM = [];
+        R.forEach(function (r) { ML.forEach(function (m) { var w = (r.b.monthly || []).filter(function (x) { return x[0] === m; })[0];
+          if (w && w[9] && !pbMonth(r.b, m)) { exS += w[9]; (exB[r.b.sid] = exB[r.b.sid] || []).push(pbYmLabel(m)); if (exM.indexOf(m) < 0) exM.push(m); } }); });
+        exM.sort(); var exN = Object.keys(exB);
+        var exTxt = exS ? 'ไม่รวมเป้า ' + S.mb(exS) + ' ของ ' + (exN.length > 3 ? exN.length + ' สาขา' : exN.join(', ')) + ' เดือนที่ Power BI ไม่มียอด (' + pbYmLabel(exM[0]) + (exM.length > 1 ? ' – ' + pbYmLabel(exM[exM.length - 1]) : '') + ')' : '';
+        var gg = { on: !!T, ex: exTxt, exOn: !!exTxt, exTip: exN.map(function (k) { return k + ': ' + exB[k][0] + (exB[k].length > 1 ? '–' + exB[k][exB[k].length - 1] : ''); }).join(' · '), sub: T ? period + ' · ' + tgt.length + ' สาขาที่มีเป้า' : 'ไม่มีเป้าในสาขาที่เลือก', d: gfc > 0 ? 'M20,100 A80,80 0 0 1 ' + arcPt(gfc, 80) : '', color: aheadV != null && aheadV >= 0 ? '#1E7A46' : '#B42318',
           mk: ef != null ? 'M' + arcPt(ef, 62) + ' L' + arcPt(ef, 98) : '', v: pbK(gT), pct: pbPct(gf * 100) + ' ของเป้า', max: pbK(T), aria: 'ยอด ' + S.mb(gT) + ' จากเป้า ' + S.mb(T),
-          note: ef != null ? 'ขีดดำ = จุดที่ควรอยู่ ณ ' + pbDate(M.asof) + ' (' + pbPct(ef * 100) + ' ของเป้า)' : 'ช่วงจบแล้ว = ยอดจริงเทียบเป้าทั้งช่วง' };
+          note: ef != null ? 'ขีดบนเกจ = จุดที่ควรอยู่ ณ ' + pbDate(M.asof) + ' (' + pbPct(ef * 100) + ' ของเป้า)' : 'ช่วงจบแล้ว = ยอดจริงเทียบเป้าทั้งช่วง' };
         var pill = function (ok) { return 'font-size: 13px; font-weight: 600; padding: 4px 12px; border-radius: 999px; background: ' + (ok ? '#E3F2E8; color: #1E7A46' : '#FCE4E1; color: #B42318'); };
         var ss = { title: 'สรุปสถานะ ' + period, badge: T ? (aheadV >= 0 ? '▲ เกินเป้า' : '▼ ต่ำกว่าเป้า') + (mtd ? 'สะสม ' : ' ') + S.mb(Math.abs(aheadV)) : 'ไม่มีเป้า', badgeSt: T ? pill(aheadV >= 0) : PILL_NA,
           barSt: 'width: ' + (gfc * 100).toFixed(1) + '%; background: ' + gg.color, mkSt: ef != null ? 'left: ' + (ef * 100).toFixed(1) + '%' : 'display: none',
-          l: T ? 'ทำได้ ' + pbPct(gf * 100) + ' ของเป้า' : '', r: ef != null ? 'ขีด = จุดที่ควรอยู่ ณ วันนี้ (' + pbPct(ef * 100) + ')' : '',
-          cards: T ? [{ label: 'ขายแล้ว' + (mtd ? ' ' + elB + ' วัน' : ''), v: S.mb(gT), color: CUR, vc: CUR }].concat(mtd ? [{ label: 'ควรอยู่ที่ ณ วันนี้', v: S.mb(TTD), color: 'var(--ink)', vc: 'var(--ink)' }, { label: 'พยากรณ์สิ้น' + endW, v: S.mb(FC), color: FCC, vc: 'var(--ink)' }] : []).concat([{ label: 'เป้าทั้ง' + endW, v: S.mb(T), color: TGC, vc: 'var(--ink)' }]) : [{ label: 'ยอดขาย', v: S.mb(G), color: CUR, vc: CUR }],
-          lines: !T ? [] : mtd ? [{ color: CUR, v: remain > 0 ? 'ต้องทำวันละ ' + S.mb(Math.max(need, 0)) + ' ใน ' + remain + ' วันที่เหลือ · ตอนนี้เฉลี่ยวันละ ' + S.mb(cur) + ' (' + pbPct(need > 0 ? cur / need * 100 : null, 0) + ' ของที่ต้องการ)' : 'ไม่เหลือวันในช่วง' },
+          l: T ? 'ทำได้ ' + pbPct(gf * 100) + ' ของเป้า' : '', r: ef != null ? 'ขีด = จุดที่ควรอยู่ ณ ' + pbDate(M.asof) + ' (' + pbPct(ef * 100) + ')' : '',
+          cards: T ? [{ label: 'ขายแล้ว' + (mtd ? (single ? ' ' + elB + ' วัน' : 'ถึง ' + pbDate(M.asof)) : ''), v: S.mb(gT), color: CUR, vc: 'var(--num)' }].concat(mtd ? [{ label: 'ควรอยู่ที่ ณ ' + pbDate(M.asof), v: S.mb(TTD), color: 'var(--ink)', vc: 'var(--ink)' }, { label: 'พยากรณ์สิ้น' + endW, v: S.mb(FC), color: FCC, vc: 'var(--ink)' }] : []).concat([{ label: 'เป้าทั้ง' + endW, v: S.mb(T), color: TGC, vc: 'var(--ink)' }]) : [{ label: 'ยอดขาย', v: S.mb(G), color: CUR, vc: 'var(--num)' }],
+          lines: !T ? [] : mtd ? [{ color: CUR, v: remain > 0 ? 'ต้องทำวันละ ' + S.mb(Math.max(need, 0)) + ' ใน ' + remain + ' วันที่เหลือ · ' + (single ? 'ตอนนี้' : pbYmLabel(String(M.asof).slice(0, 7)) + ' ') + 'เฉลี่ยวันละ ' + S.mb(cur) + ' (' + pbPct(need > 0 ? cur / need * 100 : null, 0) + ' ของที่ต้องการ)' : 'ไม่เหลือวันในช่วง' },
             { color: FC >= T ? '#1E7A46' : '#B42318', v: 'ถ้ายังขายได้เท่านี้ สิ้น' + endW + 'จะ' + (FC >= T ? 'เกินเป้า ' : 'ขาดเป้า ') + S.mb(Math.abs(FC - T)) + ' · ข้อมูลล่าสุด ' + pbDate(M.asof) }]
             : [{ color: gT >= T ? '#1E7A46' : '#B42318', v: (gT >= T ? 'เกินเป้า ' : 'ต่ำกว่าเป้า ') + S.mb(Math.abs(gT - T)) + ' · คำนวณเฉพาะ ' + tgt.length + ' สาขาที่มีเป้า' }] };
         /* พฤติกรรมลูกค้ารายเดือน: บิลต่อวัน (แท่ง) และลิตรต่อบิลแยกตามประเภท (เส้น) */
@@ -2243,5 +2249,242 @@ window.STAR_PAGES = (function () {
     };
   };
 
-  return { 'Main.dc.html': Main, 'Products.dc.html': Products, 'Stations.dc.html': Stations, 'Wholesale.dc.html': Wholesale, 'PTBusinessIntelligence.dc.html': PTBI, 'Finance.dc.html': Fin, 'Profit.dc.html': Profit, 'Cash.dc.html': Cash, 'Ops.dc.html': Ops, 'Strategy.dc.html': Strategy, 'Project.dc.html': Project, 'Maint.dc.html': Maint, 'Issues.dc.html': Issues };
+  /* ================= การขาย · Café Amazon =================
+     ที่มา: บรรทัดขาย IV3 ใน TRCloud ของหน่วย Café Amazon (บัญชีคีย์รายวัน) — เครื่องดื่มเป็นยอดรวมต่อช่องทาง ไม่มีเมนู/แก้ว/เวลา
+     ส่วนเมนู แก้ว บิล และช่วงเวลา มาจากไฟล์ Export ของเครื่อง POS (OR) ผ่าน scripts/import_or_pos.py → data/orpos.json เฉพาะสาขาและเดือนที่มีไฟล์ · ยอดรวม VAT
+     สินค้าอื่น (เบเกอรี่ ขวด แก้ว) แยกรายการพร้อมต้นทุน แต่เกือบทั้งหมดลงเป็นเงินสด จึงคิดช่องทางจากยอดเครื่องดื่มเท่านั้น */
+  var AZ_CH = [['App', /-App$/i, '#2F9E62'], ['Grab', /Grab/i, '#F2A93B'], ['LINE MAN', /LINE ?MAN/i, '#3B8FD9'], ['Shopee', /SHOPEE/i, '#E4572E'], ['เงินสด', /เงินสด/, '#C49A76'], ['EDC', /EDC/i, '#8B6BC7'], ['คะแนน/อื่น ๆ', /./, '#8E9399']];
+  var AZ_DEL = [1, 2, 3], AZ_COL = ['var(--c-act)', '#35A69B', '#8B6BC7', '#E4572E'];
+  var AZ_DOW = ['จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.', 'ส.', 'อา.'];
+  var azCat = function (p) { return p.id === 'FG-Beverage' ? 'เครื่องดื่ม' : /RTD/.test(p.cat) || (/Bakery/.test(p.cat) && /^น้ำ/.test(p.name)) ? 'เครื่องดื่มขวด/กล่อง' : /Bakery/.test(p.cat) ? 'เบเกอรี่และของว่าง' : /Premium/.test(p.cat) ? 'แก้ว แคปซูล ของพรีเมียม' : 'อื่น ๆ'; };
+  var AZ_CATC = { 'เครื่องดื่ม': 'var(--c-act)', 'เบเกอรี่และของว่าง': '#E08E45', 'เครื่องดื่มขวด/กล่อง': '#35A69B', 'แก้ว แคปซูล ของพรีเมียม': '#8B6BC7', 'อื่น ๆ': '#8E9399' };
+  var OR_MODE = [['shop', 'หน้าร้าน', '#C49A76'], ['grab', 'Grab', '#F2A93B'], ['lineman', 'LINE MAN', '#3B8FD9'], ['shopee', 'Shopee', '#E4572E']];
+  var OR_TEMP = [['ร้อน', '#E4572E'], ['เย็น', '#3B8FD9'], ['ปั่น', '#8B6BC7'], ['เมนูใหม่', '#35A69B']];
+  var Amazon = function (Base) {
+    return class extends Base {
+      /* ข้อมูลจากเครื่อง POS: เลือกเดือนล่าสุดที่มีไฟล์ภายในช่วงที่เลือก ถ้าไม่มีใช้เดือนล่าสุดที่มีไฟล์ แล้วรวมเฉพาะสาขาที่มีไฟล์ */
+      __pos(us, a, b, mk, mbtn, colOf) {
+        var self = this, st = this.state || {}, all = (S.data.orpos || { rows: [] }).rows, ofU = function (u) { return all.filter(function (r) { return r.co === S.U[u].company && r.dept === S.U[u].dept_code && r.items && r.mix; }); };
+        var have = us.reduce(function (z, u) { return z.concat(ofU(u).map(function (r) { return { u: u, r: r }; })); }, []), nm = function (u) { return S.U[u].station_name; };
+        if (!have.length) return { on: false, off: true, any: all.length > 0, miss: us, msg: 'ยังไม่มีไฟล์ Export จากเครื่อง POS ของสาขา ' + us.map(nm).join(' และ ') + ' จึงยังแสดงเมนู จำนวนแก้ว จำนวนบิล และช่วงเวลาขายไม่ได้' };
+        var iso = function (d) { return S.dayDate(d).toISOString().slice(0, 7); }, ms = have.map(function (h) { return h.r.ym; }).sort(), inR = ms.filter(function (m) { return m >= iso(a) && m <= iso(b); }), ym = inR.length ? inR[inR.length - 1] : ms[ms.length - 1];
+        var hs = have.filter(function (h) { return h.r.ym === ym; }), lab = S.TH_M[+ym.slice(5) - 1] + ' ' + String(+ym.slice(0, 4) + 543).slice(2), who = hs.map(function (h) { return nm(h.u); }).join(' + '), miss = us.filter(function (u) { return !hs.some(function (h) { return h.u === u; }); });
+        var sum = function (l, f) { return l.reduce(function (z, x) { return z + f(x); }, 0); }, p1 = function (v) { return S.fmt(v, 1) + '%'; }, hh = function (h) { return (h < 10 ? '0' : '') + h + ':00'; };
+        /* รวมสาขา */
+        /* บิลมีเฉพาะสาขาที่มีรายงานแบบ "แสดงรายบิล" — ตารางช่องทางและยอดต่อบิลจึงคิดเฉพาะสาขากลุ่มนี้ ไม่เอายอดของสาขาที่ไม่มีจำนวนบิลมาหาร */
+        var bs = hs.filter(function (h) { return h.r.daily; }), nb = hs.filter(function (h) { return !h.r.daily; }), multi = hs.length > 1, bWho = bs.length && nb.length ? 'เฉพาะ' + bs.map(function (h) { return nm(h.u); }).join(', ') + ' · ' : '';
+        var qOf = function (h, m, k, j) { var x = (h.r.mix[m] || {})[k]; return x ? x[j] : 0; }, vOf = function (h, m) { var x = h.r.mix[m] || {}; return Object.keys(x).reduce(function (z, k) { return z + x[k][1]; }, 0); };
+        var H = [], menu = {}, own = 0, shopBrew = sum(hs, function (h) { return qOf(h, 'shop', 'brew', 0); }), ch = {}; OR_MODE.forEach(function (m) { ch[m[0]] = { bills: 0, net: 0, bakeQ: 0, bakeV: 0 }; });
+        hs.forEach(function (h) { h.r.hours.forEach(function (x) { if (H.indexOf(x) < 0) H.push(x); }); });
+        (bs.length ? bs : hs).forEach(function (h) { (h.r.daily || []).forEach(function (d) { ch[d[1]].bills += d[2]; }); OR_MODE.forEach(function (m) { var c = ch[m[0]]; c.net += vOf(h, m[0]); c.bakeQ += qOf(h, m[0], 'bake', 0); c.bakeV += qOf(h, m[0], 'bake', 1); }); });
+        H.sort(function (x, y) { return x - y; }); var n = Math.max.apply(null, hs.map(function (h) { return h.r.days; })) || 1, Z = function () { return H.map(function () { return 0; }); };
+        var hq = Z(), hv = Z(), hb = Z(), grp = {}; hs.forEach(function (h) { h.q = Z(); h.v = Z(); });
+        hs.forEach(function (h, hi) { h.r.items.forEach(function (it) {
+          if (/นำแก้วมาเอง/.test(it.n)) own += it.q;
+          h.r.hours.forEach(function (x, j) { var k = H.indexOf(x); hv[k] += it.vh[j]; h.v[k] += it.vh[j]; if (it.k === 'brew') { hq[k] += it.qh[j]; h.q[k] += it.qh[j]; } if (it.k === 'bake') hb[k] += it.vh[j]; });
+          if (it.k !== 'brew') return;
+          var o = menu[it.n] = menu[it.n] || { n: it.n, g: it.g, q: 0, v: 0, qh: Z(), by: hs.map(function () { return 0; }) }; o.q += it.q; o.by[hi] += it.q; o.v += it.v; h.r.hours.forEach(function (x, j) { o.qh[H.indexOf(x)] += it.qh[j]; });
+          var g = grp[it.g] = grp[it.g] || { t: 0, s: [0, 0, 0, 0] }, t = OR_TEMP.map(function (z) { return z[0]; }).indexOf(it.c); g.t += it.q; g.s[t < 0 ? 3 : t] += it.q; }); });
+        var cups = sum(hq, function (x) { return x; }), net = sum(hv, function (x) { return x; }), M = Object.keys(menu).map(function (k) { return menu[k]; }).filter(function (o) { return o.q > 0; });
+        var bills = sum(OR_MODE, function (m) { return ch[m[0]].bills; }), bNet = sum(OR_MODE, function (m) { return ch[m[0]].net; }), dl = OR_MODE.slice(1).reduce(function (z, m) { return [z[0] + ch[m[0]].bills, z[1] + ch[m[0]].net]; }, [0, 0]), shop = ch.shop;
+        /* ช่วง 4 ชั่วโมงติดกันที่ขายแก้วมากที่สุด + ชั่วโมงสูงสุด */
+        var W = Math.min(4, H.length), w0 = 0, ws = -1; for (var i = 0; i + W <= H.length; i++) { var x = sum(hq.slice(i, i + W), function (z) { return z; }); if (x > ws) { ws = x; w0 = i; } }
+        var pk = hq.indexOf(Math.max.apply(null, hq)), rng = function (i, j) { return hh(H[i]) + '–' + hh(H[j] + 1); };
+        var bOf = function (h, m) { return sum(h.r.daily, function (d) { return !m || d[1] === m ? d[2] : 0; }); };
+        var kpis = [
+          { label: 'บิลต่อวัน', value: bills ? S.fmt(bills / n) : '–', unit: bills ? 'บิล' : '', color: 'var(--brand)', note: bills ? bWho + 'ทั้งเดือน ' + S.fmt(bills) + ' บิล' + (bs.length > 1 ? ' · ' + bs.map(function (h) { return nm(h.u) + ' ' + S.fmt(bOf(h) / n); }).join(' · ') : ' ใน ' + n + ' วัน') : 'รอรายงานแบบ "แสดงรายบิล"' },
+          { label: 'ยอดเฉลี่ยต่อบิล', value: bills ? S.fmt(bNet / bills, 1) : '–', unit: bills ? 'บาท' : '', color: '#C49A76', note: !bills ? 'รอรายงานแบบ "แสดงรายบิล"' : bs.length > 1 ? bs.map(function (h) { return nm(h.u) + ' ' + S.fmt(h.r.net / bOf(h), 1); }).join(' · ') : bWho + 'หน้าร้าน ' + S.fmt(shop.net / shop.bills, 1) + (dl[0] ? ' · เดลิเวอรี ' + S.fmt(dl[1] / dl[0], 1) : '') },
+          { label: 'เครื่องดื่มชงต่อวัน', value: S.fmt(cups / n), unit: 'แก้ว', color: '#3B8FD9', note: 'ทั้งเดือน ' + S.fmt(cups) + ' แก้ว' + (multi ? ' · ' + hs.map(function (h) { return nm(h.u) + ' ' + S.fmt(sum(h.q, function (z) { return z; }) / n); }).join(' · ') : bills ? ' · เฉลี่ย ' + S.fmt(cups / bills, 1) + ' แก้วต่อบิล' : '') },
+          { label: 'ชั่วโมงที่ขายดีที่สุด', value: hh(H[pk]).slice(0, 5), unit: 'น.', color: '#E08E45', note: 'เฉลี่ย ' + S.fmt(hq[pk] / n) + ' แก้วในชั่วโมงนั้น' }];
+        /* กราฟรายชั่วโมง */
+        /* สาขาเดียว: เน้นสีช่วงขายดี · หลายสาขา: แท่งคู่แยกสีสาขา */
+        var hm = st.orH || 'cup', lines = multi ? hs.map(function (h) { return { d: hm === 'cup' ? h.q : h.v, h: h, c: colOf(h.u) }; }) : [{ d: hm === 'cup' ? hq : hv, h: hs[0] }], top = pbNice(Math.max.apply(null, lines.reduce(function (z, l) { return z.concat(l.d); }, [1])) / n * 1.12);
+        var hrs = H.map(function (x, j) { return { lab: hh(x).slice(0, 2), bars: lines.map(function (l) { var v = l.d[j] / n, on = j >= w0 && j < w0 + W; return { v: !v ? '' : hm === 'cup' ? S.fmt(v) : S.fmt(v / 1000, 1), st: 'width: 100%; border-radius: 5px 5px 0 0; height: ' + (v / top * 100).toFixed(1) + '%; background: ' + (multi ? l.c : on ? 'var(--c-act)' : '#35A69B'), tip: nm(l.h.u) + ' ' + rng(j, j) + ' เฉลี่ย ' + S.fmt(l.h.q[j] / n, 1) + ' แก้ว · ' + S.fmt(l.h.v[j] / n) + ' บาทต่อวัน' }; }) }; });
+        var sq = function (c) { return 'display: inline-block; width: 12px; height: 12px; border-radius: 3px; background: ' + c; };
+        /* เมนู */
+        var mm = st.orM || 'cup', key = mm === 'cup' ? 'q' : 'v'; M.sort(function (x, y) { return y[key] - x[key] || y.v - x.v; }); var mt = M[0] ? M[0][key] : 1, byQ = M.slice().sort(function (x, y) { return y.q - x.q; });
+        var top10 = M.slice(0, 10).map(function (o, k) { var hx = Math.max.apply(null, o.qh) || 1; return { n: k + 1, name: o.n, by: multi ? hs.map(function (h, z) { return nm(h.u) + ' ' + S.fmt(o.by[z]); }).join(' · ') : '', q: S.fmt(o.q), v: S.fmt(o.v), s: p1(mm === 'cup' ? o.q / cups * 100 : o.v / sum(M, function (z) { return z.v; }) * 100), bar: 'height: 100%; border-radius: 999px; background: var(--c-act); width: ' + (o[key] / mt * 100).toFixed(1) + '%',
+          sp: o.qh.map(function (q, j) { return { tip: o.n + ' ' + rng(j, j) + ' ทั้งเดือน ' + S.fmt(q) + ' แก้ว', st: 'flex: 1; border-radius: 2px 2px 0 0; min-height: 2px; height: ' + (q / hx * 100).toFixed(0) + '%; background: ' + (q === hx ? '#E08E45' : '#35A69B') }; }) }; });
+        var GN = { 'Juice & Smoothies': 'ผลไม้และสมูทตี้', NPD: 'เมนูใหม่', 'ช็อคโกแลต': 'ช็อกโกแลต' }, gs = Object.keys(grp).map(function (k) { return { k: k, x: grp[k] }; }).filter(function (z) { return z.x.t; }).sort(function (x, y) { return y.x.t - x.x.t; }), gm = gs[0] ? gs[0].x.t : 1;
+        var groups = gs.map(function (z) { return { name: GN[z.k] || z.k, q: S.fmt(z.x.t), s: p1(z.x.t / cups * 100), wrap: 'display: flex; height: 16px; border-radius: 5px; overflow: hidden; width: ' + Math.max(1, z.x.t / gm * 100).toFixed(1) + '%', segs: OR_TEMP.map(function (t, j) { return { st: 'width: ' + (z.x.s[j] / z.x.t * 100).toFixed(2) + '%; background: ' + t[1], tip: (GN[z.k] || z.k) + ' ' + t[0] + ' ' + S.fmt(z.x.s[j]) + ' แก้ว' }; }) }; });
+        var tt = OR_TEMP.map(function (t, j) { return sum(gs, function (z) { return z.x.s[j]; }); });
+        /* ช่องทาง */
+        var am = Math.max.apply(null, OR_MODE.map(function (m) { var c = ch[m[0]]; return c.bills ? c.net / c.bills : 0; })) || 1;
+        var chs = OR_MODE.filter(function (m) { return ch[m[0]].net; }).map(function (m) { var c = ch[m[0]]; return { name: m[1], dot: 'width: 10px; height: 10px; border-radius: 50%; flex: none; background: ' + m[2], bills: c.bills ? S.fmt(c.bills) : '–', net: S.fmt(c.net), by: bs.length > 1 ? bs.map(function (h) { var b = bOf(h, m[0]); return nm(h.u) + ' ' + (b ? S.fmt(vOf(h, m[0]) / b, 1) : '–'); }).join(' · ') : '', avg: c.bills ? S.fmt(c.net / c.bills, 1) : '–', bar: 'height: 100%; border-radius: 999px; background: ' + m[2] + '; width: ' + (c.bills ? c.net / c.bills / am * 100 : 0).toFixed(1) + '%', bk: c.bills ? S.fmt(c.bakeQ / c.bills * 100, 0) : '–' }; });
+        /* Insight จาก POS */
+        var ins = [], add = function (bar, title, fig, fact, act) { ins.push({ bar: bar, title: title, fig: fig, fact: fact, act: act, figSt: NUM + 'font-size: 22px; font-weight: 600; white-space: nowrap; color: var(--num)' }); };
+        add('#E08E45', 'ลูกค้ากระจุกตัวช่วง ' + rng(w0, w0 + W - 1), p1(ws / cups * 100), 'ขาย ' + S.fmt(ws) + ' จาก ' + S.fmt(cups) + ' แก้วใน ' + W + ' ชั่วโมงนี้ · สูงสุดช่วง ' + rng(pk, pk) + ' เฉลี่ย ' + S.fmt(hq[pk] / n) + ' แก้วต่อวัน', 'จัดคนชงและเตรียมวัตถุดิบให้พร้อมก่อน ' + hh(H[w0]) + ' และเลี่ยงการลดราคาในช่วงที่ขายดีอยู่แล้ว');
+        if (H.length > 6) { var L = H.length - 4, lq = sum(hq.slice(L), function (z) { return z; }), lv = sum(hv.slice(L), function (z) { return z; }), lb = sum(hb.slice(L), function (z) { return z; }), tb0 = sum(hb, function (z) { return z; }), more = lb / lv > tb0 / net * 1.15;
+          if (lq / cups < 0.2) add('#3B8FD9', 'ช่วง ' + rng(L, H.length - 1) + ' ยังว่าง', p1(lq / cups * 100), 'ขายได้เฉลี่ย ' + S.fmt(lq / n) + ' แก้วต่อวันใน 4 ชั่วโมงท้าย · เบเกอรี่เป็น ' + p1(lb / lv * 100) + ' ของยอดช่วงนี้ เทียบกับ ' + p1(tb0 / net * 100) + ' ทั้งวัน', more ? 'ทดลองชุดเครื่องดื่มคู่เบเกอรี่ช่วงบ่าย 2 สัปดาห์ แล้ววัดจากยอดช่วงเวลานี้โดยตรง' : 'ทดลองโปรโมชันเฉพาะช่วงบ่าย 2 สัปดาห์ แล้ววัดจากยอดช่วงเวลานี้โดยตรง'); }
+        /* หลายสาขา: ช่องทางเดลิเวอรีที่สัดส่วนห่างกันมากที่สุด */
+        if (multi) { var gp = OR_MODE.slice(1).map(function (m) { var z = hs.map(function (h) { return { h: h, v: vOf(h, m[0]), s: vOf(h, m[0]) / h.r.net * 100 }; }).sort(function (x, y) { return y.s - x.s; }); return { m: m, hi: z[0], lo: z[z.length - 1] }; }).sort(function (x, y) { return (y.hi.s - y.lo.s) - (x.hi.s - x.lo.s); })[0];
+          if (gp.hi.s - gp.lo.s >= 5) add('#E4572E', gp.m[1] + ' ของ' + nm(gp.lo.h.u) + ' ต่ำกว่า' + nm(gp.hi.h.u) + 'มาก', p1(gp.lo.s) + ' เทียบ ' + p1(gp.hi.s), nm(gp.lo.h.u) + ' ขาย ' + S.fmt(gp.lo.v) + ' บาท · ' + nm(gp.hi.h.u) + ' ขาย ' + S.fmt(gp.hi.v) + ' บาทในเดือนเดียวกัน (ร้อยละของยอดขายสาขา)', 'เทียบเวลาเปิดรับออเดอร์ โปรโมชัน และพื้นที่ส่งของสองสาขาในแอป ก่อนสรุปว่าเป็นเพราะทำเล'); }
+        var t5 = byQ.slice(0, 5); if (t5.length === 5) add('#C49A76', 'ยอดแก้วกระจุกอยู่ที่ 5 เมนู', p1(sum(t5, function (z) { return z.q; }) / cups * 100), t5.map(function (z) { return z.n + ' ' + p1(z.q / cups * 100); }).join(' · '), 'ตั้งจุดสั่งซื้อวัตถุดิบของ 5 เมนูนี้ไม่ให้ขาด และทบทวนเมนูท้ายตารางที่ขายน้อย');
+        if (shop.bills) { var pr = shop.bakeQ ? shop.bakeV / shop.bakeQ : 0; add('#8B6BC7', 'หน้าร้าน' + (bWho ? bs.map(function (h) { return nm(h.u); }).join(', ') + ' ' : '') + 'ยังมีช่องขายเบเกอรี่คู่', S.fmt(shop.bakeQ / shop.bills * 100, 0) + ' ชิ้น/100 บิล', 'ขาย ' + S.fmt(shop.bakeQ) + ' ชิ้นจาก ' + S.fmt(shop.bills) + ' บิล ราคาเฉลี่ยชิ้นละ ' + S.fmt(pr) + ' บาท · ถ้าเพิ่มอีก 5 ชิ้นต่อ 100 บิล ยอดจะเพิ่มราว ' + S.fmt(shop.bills * 0.05 * pr) + ' บาทต่อเดือน (ยอดขาย ไม่ใช่กำไร)', 'ให้พนักงานเสนอเบเกอรี่ทุกบิลในช่วงเช้า และวางสินค้าใกล้จุดชำระเงิน'); }
+        var tb = { orhr: mk('orhr', 'POS_รายชั่วโมง', ['ช่วงเวลา'].concat(multi ? hs.map(function (h) { return 'แก้ว ' + nm(h.u); }) : [], ['แก้วทั้งเดือน', 'แก้วต่อวัน', 'ยอดขายทั้งเดือน (บาท)', 'เบเกอรี่ (บาท)']), H.map(function (x, j) { return [rng(j, j)].concat(multi ? hs.map(function (h) { return h.q[j]; }) : [], [hq[j], hq[j] / n, hv[j], hb[j]]); })),
+          ormn: mk('ormn', 'POS_เมนู', ['เมนู', 'กลุ่ม'].concat(multi ? hs.map(function (h) { return 'แก้ว ' + nm(h.u); }) : [], ['แก้วรวม', 'ยอดขาย (บาท)']), M.map(function (o) { return [o.n, GN[o.g] || o.g].concat(multi ? o.by : [], [o.q, o.v]); })) };
+        return { on: true, off: false, any: true, miss: miss, months: ms.filter(function (m, j) { return ms.indexOf(m) === j; }).length, tb: tb, kpis: kpis, ins: ins, hrs: hrs, top: top10, groups: groups, chs: chs, head: 'จากเครื่อง POS · ' + lab + ' · ' + who,
+          sub: 'ไฟล์ Export จากระบบของ OR · ยอดรวม VAT' + (inR.length ? '' : ' · ช่วงที่เลือกยังไม่มีไฟล์ จึงแสดงเดือนล่าสุดที่มี') + (miss.length ? ' · ยังไม่มีไฟล์ของ' + miss.map(nm).join(', ') : ''),
+          rec: 'เทียบกับที่บัญชีบันทึกใน TRCloud: ' + hs.map(function (h) { var r = h.r.recon, d = Math.abs(h.r.tr - h.r.net); return (multi ? nm(h.u) + ' ' : '') + (r ? 'ตรงกัน ' + (r.days - r.diff.length) + ' จาก ' + r.days + ' วัน ' : 'ทั้งเดือน (ยังเทียบรายวันไม่ได้) ') + (d < 1 ? 'ยอดเท่ากัน' : 'ต่าง ' + S.fmt(d) + ' บาท'); }).join(' · '), chSub: bs.length ? bWho + 'หน้าร้านรวมทุกวิธีชำระ เช่น App เงินสด และ EDC' : 'ยังไม่มีจำนวนบิล · รอรายงานตามประเภทการขาย แบบ "แสดงรายบิล"', noBill: nb.map(function (h) { return h.u; }),
+          hMode: [mbtn('cup', 'แก้ว', 'orH', 'cup'), mbtn('baht', 'บาท', 'orH', 'cup')], mMode: [mbtn('cup', 'แก้ว', 'orM', 'cup'), mbtn('baht', 'บาท', 'orM', 'cup')], hUnit: hm === 'cup' ? 'จำนวนแก้วเฉลี่ยต่อวันในแต่ละชั่วโมง' : 'ยอดขายเฉลี่ยต่อวันในแต่ละชั่วโมง (พันบาท ทุกสินค้า รวม VAT)', hLeg: multi ? hs.map(function (h) { return { v: nm(h.u), st: sq(colOf(h.u)) }; }) : [{ v: 'ช่วงขายดีที่สุด ' + W + ' ชั่วโมง', st: sq('var(--c-act)') }, { v: 'ช่วงอื่น', st: sq('#35A69B') }],
+          tLeg: OR_TEMP.map(function (t, j) { return { v: t[0] + ' ' + p1(tt[j] / cups * 100), st: sq(t[1]) }; }), mSub: 'เครื่องดื่มชง ' + M.length + ' เมนู · แท่งเล็กคือจำนวนแก้วตั้งแต่ ' + hh(H[0]) + ' ถึง ' + hh(H[H.length - 1] + 1) + ' สีส้มคือชั่วโมงที่ขายดีที่สุด',
+          own: own && shopBrew ? 'ลูกค้านำแก้วมาเอง ' + S.fmt(own) + ' ครั้ง คิดเป็น ' + p1(own / shopBrew * 100) + ' ของแก้วที่ขายหน้าร้าน' : '' };
+      }
+      __units() { var o = []; S.U.forEach(function (u, i) { if (u.unit_name === 'Café Amazon') o.push(i); }); return o; }
+      __ctx() {
+        var SS = S.S, all = this.__units(); S.applyPreset();
+        if (SS.azBr && !all.some(function (i) { return S.U[i].station_id === SS.azBr; })) SS.azBr = '';
+        var us = all.filter(function (i) { return !SS.azBr || S.U[i].station_id === SS.azBr; }), inU = {}; us.forEach(function (i) { inU[i] = 1; });
+        var rows = S.L.filter(function (l) { return inU[l[2]] && S.P[l[3]].include; }), a = SS.from, b = SS.to, cp = S.comparePeriod(a, b);
+        var pick = function (x, y) { return rows.filter(function (l) { return l[0] >= x && l[0] <= y; }); };
+        var c = { a: a, b: b, cp: cp, us: us, rows: rows, cur: pick(a, b), cmp: cp ? pick(cp[0], cp[1]) : [] };
+        c.tc = S.sum(c.cur); c.tp = cp ? S.sum(c.cmp) : null; return c;
+      }
+      __filters() {
+        var self = this, F = S.F;
+        return { rows: [[F.period(), F.from(), F.to(),
+          { label: 'สาขา', flex: '1 1 220px', options: function () { return [['', 'ทุกสาขา Café Amazon']].concat(self.__units().map(function (i) { return [S.U[i].station_id, S.U[i].station_name]; })); }, get: function () { return S.S.azBr || ''; }, set: function (v) { S.S.azBr = v; } }]],
+          reset: function () { S.S.azBr = ''; S.S.preset = S.defaults().preset; },
+          note: function () { var c = self.__ctx();
+            return 'ช่วงที่เลือก ' + S.rangeLabelLong(c.a, c.b) + ' · เทียบกับ ' + (c.cp ? S.rangeLabelLong(c.cp[0], c.cp[1]) : 'ไม่มี — ข้อมูลเริ่ม 1 ม.ค. 2569') + (S.gapText(c) ? ' · ⚠ ' + S.gapText(c) + (S.gapAdj(c) ? ' · ' + S.gapAdj(c) : '') : '') + ' · ยอดก่อน VAT จากที่บัญชีบันทึกใน TRCloud'; } };
+      }
+      renderVals() {
+        var th = this.__theme(), self = this, st = this.state || {}, c = this.__ctx(), us = c.us, i;
+        var allU = this.__units(), colOf = function (u) { return AZ_COL[allU.indexOf(u) % AZ_COL.length]; };
+        var nm = function (ui) { return S.U[ui].station_name; }, P = S.P, K = S.K;
+        var chOf = function (l) { var n = K[l[10]][1]; for (var j = 0; j < AZ_CH.length; j++) if (AZ_CH[j][1].test(n)) return j; return AZ_CH.length - 1; };
+        var bev = function (l) { return P[l[3]].id === 'FG-Beverage'; };
+        var ndays = function (ui, x, y) { return S.unitDaysIn(ui, x, y); };
+        /* สรุปของช่วงหนึ่ง ต่อชุดสาขา */
+        var agg = function (rows, list, x, y) {
+          var o = { t: 0, bv: 0, ch: AZ_CH.map(function () { return 0; }), cat: {}, days: 0, pd: 0 }, by = {};
+          list.forEach(function (u) { by[u] = 0; });
+          rows.forEach(function (l) { if (by[l[2]] == null) return; o.t += l[7]; by[l[2]] += l[7]; var k = azCat(P[l[3]]); o.cat[k] = (o.cat[k] || 0) + l[7]; if (bev(l)) { o.bv += l[7]; o.ch[chOf(l)] += l[7]; } });
+          list.forEach(function (u) { var n = ndays(u, x, y); o.days = Math.max(o.days, n); if (n) o.pd += by[u] / n; });
+          o.del = AZ_DEL.reduce(function (s, j) { return s + o.ch[j]; }, 0); o.oth = o.t - o.bv; return o;
+        };
+        var sh = function (v, t) { return t ? v / t * 100 : null; }, p1 = function (v) { return v == null ? '–' : S.fmt(v, 1) + '%'; };
+        var A = agg(c.cur, us, c.a, c.b), B = c.cp ? agg(c.cmp, us, c.cp[0], c.cp[1]) : null;
+        var pt = function (x, y) { return y == null || x == null ? '' : (x >= y ? '▲ ' : '▼ ') + S.fmt(Math.abs(x - y), 1) + ' จุด'; };
+        /* รายเดือน 12 เดือน ต่อสาขา */
+        var W = S.mWin(), last = S.dayDate(S.MAXDAY), open = last.getUTCDate() !== new Date(Date.UTC(last.getUTCFullYear(), last.getUTCMonth() + 1, 0)).getUTCDate();
+        var mons = W.map(function (w, j) { return { j: j, w: w, rows: [], d0: 1e9, d1: -1, part: open && j === W.length - 1 }; });
+        c.rows.forEach(function (l) { var m = mons[S.mIdx(l[0])]; if (m) { m.rows.push(l); m.d0 = Math.min(m.d0, l[0]); m.d1 = Math.max(m.d1, l[0]); } });
+        mons = mons.filter(function (m) { return m.rows.length; });
+        mons.forEach(function (m) { m.a = agg(m.rows, us, m.d0, m.d1); m.by = {}; us.forEach(function (u) { m.by[u] = agg(m.rows, [u], m.d0, m.d1); }); });
+        var full = mons.filter(function (m) { return !m.part; }), FM = full[full.length - 1];
+        /* เป้า (เดือนที่มีเป้าในไฟล์ Operation · รวม VAT) */
+        var O = S.data.ops || { rows: [] }, tg = us.map(function (u) { var r = O.rows.filter(function (x) { return x[3] === 'Café Amazon' && x[1].indexOf(nm(u)) >= 0; })[0]; return r ? { u: u, t: r[5], v: r[6] } : null; }).filter(Boolean);
+        var T = tg.reduce(function (s, x) { return s + x.t; }, 0), TV = tg.reduce(function (s, x) { return s + x.v; }, 0);
+
+        var gapN = c.cp ? S.gapInfo(c).units.length : 0;
+        var kpis = [
+          { label: 'ยอดขายรวม', value: S.fmt(A.t / 1e6, 2), unit: 'ล้านบาท', color: 'var(--brand)', note: B ? S.diffTxt(A.t, B.t) + (gapN ? ' · ⚠ เอกสารขาดบางวัน' : '') : 'ไม่มีช่วงเปรียบเทียบ', nc: B ? dcol(A.t - B.t) : 'var(--muted)' },
+          { label: us.length > 1 ? 'ยอดเฉลี่ยต่อวัน (รวม ' + us.length + ' สาขา)' : 'ยอดเฉลี่ยต่อวัน', value: S.fmt(A.pd), unit: 'บาท', color: '#C49A76', note: B && B.pd ? S.pct(A.pd, B.pd) + ' จาก ' + S.fmt(B.pd) + ' · นับเฉพาะวันที่มีเอกสาร' : 'นับเฉพาะวันที่มีเอกสาร', nc: B && B.pd ? dcol(A.pd - B.pd) : 'var(--muted)' },
+          { label: 'เดลิเวอรี (Grab · LINE MAN · Shopee)', value: A.bv ? S.fmt(sh(A.del, A.bv), 1) : '–', unit: '% ของเครื่องดื่ม', color: AZ_CH[1][2], note: S.mb(A.del) + ' บาท' + (B && B.bv ? ' · ' + pt(sh(A.del, A.bv), sh(B.del, B.bv)) : ''), nc: B && B.bv ? dcol(sh(A.del, A.bv) - sh(B.del, B.bv)) : 'var(--muted)' },
+          { label: 'ทำได้เทียบเป้า ' + (T ? O.label : ''), value: T ? S.fmt(TV / T * 100, 0) : 'N/A', unit: T ? '%' : '', color: T && TV < T ? '#B42318' : '#1E7A46', note: T ? 'รวม VAT ' + S.mb(TV) + ' จากเป้า ' + S.mb(T) + ' · เดือนล่าสุดที่มีเป้า ไม่ตามตัวกรอง' : 'ยังไม่มีเป้า', nc: 'var(--muted)' }];
+
+        /* ---------- Insight: กฎคงที่ คำนวณจากเดือนที่จบแล้ว ---------- */
+        var ins = [], add = function (tone, title, fig, fact, act) { ins.push({ title: title, fig: fig, fact: fact, act: act, bar: tone > 0 ? '#1E7A46' : tone < 0 ? '#B42318' : '#C49A76', figSt: NUM + 'font-size: 22px; font-weight: 600; white-space: nowrap; color: ' + (tone > 0 ? UP : tone < 0 ? DOWN : 'var(--num)') }); };
+        if (FM) {
+          var pdOf = function (m, u, f) { var n = ndays(u, m.d0, m.d1); return n ? f(m.by[u]) / n : null; }, dl = function (x) { return x.del; };
+          var dr = us.map(function (u) { var pk = full.reduce(function (z, m) { return pdOf(m, u, dl) > pdOf(z, u, dl) ? m : z; }, full[0]); return { u: u, pk: pk, x: pdOf(pk, u, dl), y: pdOf(FM, u, dl) }; }).filter(function (z) { return z.x && z.y / z.x < 0.85; }).sort(function (z, q) { return (q.x - q.y) - (z.x - z.y); });
+          if (dr.length) add(-1, 'ยอดเดลิเวอรีลดจากจุดสูงสุด' + (dr.length > 1 ? 'ทั้ง ' + dr.length + ' สาขา' : ' · ' + nm(dr[0].u)), '−' + S.fmt(dr.reduce(function (s, z) { return s + (z.x - z.y); }, 0)) + ' บาท/วัน',
+            dr.map(function (z) { return nm(z.u) + ' วันละ ' + S.fmt(z.x) + ' (' + z.pk.w.label + ') → ' + S.fmt(z.y) + ' (' + FM.w.label + ') ' + S.pct(z.y, z.x); }).join(' · '), 'เทียบโปรโมชัน เวลาเปิดรับออเดอร์ และอันดับร้านในแอปกับเดือนที่ขายดีที่สุด ก่อนตัดสินใจเพิ่มงบ');
+          var dw = this.__dow(c.rows.filter(function (l) { return l[0] >= full[Math.max(0, full.length - 3)].d0 && l[0] <= FM.d1; }), us), we = us.map(function (u) { var d = dw[u], wk = (d[0] + d[1] + d[2] + d[3] + d[4]) / 5, en = (d[5] + d[6]) / 2; return { u: u, wk: wk, en: en }; });
+          var wkT = we.reduce(function (s, z) { return s + z.wk; }, 0), enT = we.reduce(function (s, z) { return s + z.en; }, 0);
+          if (wkT && Math.abs(enT / wkT - 1) > 0.08) add(enT > wkT ? 1 : 0, enT > wkT ? 'เสาร์–อาทิตย์ขายดีกว่าวันธรรมดา' : 'วันธรรมดาขายดีกว่าเสาร์–อาทิตย์', S.pct(enT, wkT),
+            we.map(function (z) { return nm(z.u) + ' วันหยุด ' + S.fmt(z.en) + ' เทียบ จ.–ศ. ' + S.fmt(z.wk) + ' บาท/วัน'; }).join(' · ') + ' (3 เดือนล่าสุดที่จบแล้ว)', 'จัดกะพนักงานและสต๊อกเบเกอรี่ตามวันขายดี และใช้วันธรรมดาเป็นวันทำโปรโมชัน');
+          var a0 = full[0], as1 = sh(FM.a.ch[0], FM.a.bv), as0 = sh(a0.a.ch[0], a0.a.bv), cs1 = sh(FM.a.ch[4], FM.a.bv), cs0 = sh(a0.a.ch[4], a0.a.bv);
+          if (as1 != null && full.length > 2) add(0, 'App เป็นช่องทาง' + (FM.a.ch[0] >= Math.max.apply(null, FM.a.ch) ? 'อันดับ 1' : 'สำคัญ') + ' ขณะที่เงินสด' + (cs1 < cs0 ? 'ลดลง' : 'เพิ่มขึ้น'), p1(as1), 'App ' + p1(as0) + ' → ' + p1(as1) + ' · เงินสด ' + p1(cs0) + ' → ' + p1(cs1) + ' ของยอดเครื่องดื่ม (' + a0.w.label + ' → ' + FM.w.label + ')', 'ใช้ App เป็นช่องทางหลักในการทำโปรโมชันซื้อซ้ำ เพราะไม่ต้องผ่านแพลตฟอร์มเดลิเวอรี');
+          if (us.length > 1) { var ot = us.map(function (u) { var x = FM.by[u]; return { u: u, s: sh(x.oth, x.t), bv: x.bv, o: x.oth }; }).sort(function (z, q) { return z.s - q.s; }), lo = ot[0], hi = ot[ot.length - 1], add1 = hi.s < 100 ? lo.bv * (hi.o / hi.bv) - lo.o : 0;
+            if (hi.s - lo.s >= 1) add(1, nm(lo.u) + ' ขายเบเกอรี่และสินค้าอื่นได้น้อยกว่า', '+' + S.fmt(add1) + ' บาท/เดือน', 'สัดส่วนนอกเครื่องดื่ม ' + nm(lo.u) + ' ' + p1(lo.s) + ' · ' + nm(hi.u) + ' ' + p1(hi.s) + ' (' + FM.w.label + ') — ตัวเลขคือยอดขายที่เพิ่มหากทำได้เท่ากัน ไม่ใช่กำไร', 'ทดลองเสนอขายคู่ที่เคาน์เตอร์ และเทียบชนิดเบเกอรี่ที่วางขายของสองสาขา'); }
+        }
+        if (T) { var ms = tg.slice().sort(function (z, q) { return (z.v - z.t) - (q.v - q.t); }); if (TV < T) add(-1, 'ยังไม่ถึงเป้า ' + O.label, '−' + S.fmt(T - TV) + ' บาท', ms.map(function (z) { return nm(z.u) + ' ' + S.fmt(z.v / z.t * 100, 0) + '% (' + S.diffTxt(z.v, z.t).replace(/ \(.*$/, '') + ')'; }).join(' · ') + ' · รวม VAT', 'แตกส่วนที่ขาดเป็นยอดต่อวัน แล้วเลือกช่องทางที่จะเพิ่ม โดยดูจากตารางช่องทางด้านล่าง'); }
+
+        /* ---------- ช่องทาง ---------- */
+        var mode = st.azMode || 'baht', mx = Math.max.apply(null, mons.map(function (m) { return m.a.bv; }).concat([1])), top = pbNice(mx * 1.08);
+        var bars = mons.map(function (m) { var t = m.a.bv, H = mode === 'pct' ? 100 : t / top * 100;
+          return { lab: m.w.label, sub: m.part ? 'ถึง ' + (S.dayDate(S.MAXDAY).getUTCDate()) : '', wrap: 'height: ' + H.toFixed(2) + '%; opacity: ' + (m.part ? '.6' : '1'), v: mode === 'pct' ? '' : pbK(t),
+            segs: AZ_CH.map(function (x, j) { var s = sh(m.a.ch[j], t) || 0; return { st: 'flex: 0 0 ' + Math.max(0, s).toFixed(2) + '%; background: ' + x[2], tip: m.w.label + ' · ' + x[0] + ' ' + S.fmt(m.a.ch[j]) + ' บาท (' + p1(s) + ')', t: s >= 9 ? S.fmt(s, 0) + '%' : '' }; }).reverse() }; });
+        var chMax = Math.max.apply(null, A.ch.concat([1]));
+        var chl = AZ_CH.map(function (x, j) { return { j: j, name: x[0], v: A.ch[j], p: B ? B.ch[j] : null, col: x[2] }; }).sort(function (x, y) { return y.v - x.v; }).map(function (x) { return { name: x.name, v: S.mb(x.v), s: p1(sh(x.v, A.bv)), d: B ? (x.p ? S.pct(x.v, x.p) : 'ไม่มีฐาน') : '–', dSt: NUM + 'font-size: 13px; font-weight: 600; text-align: right; color: ' + (B && x.p ? dcol(x.v - x.p) : 'var(--muted)'), dot: 'width: 10px; height: 10px; border-radius: 50%; flex: none; background: ' + x.col, bar: 'height: 100%; border-radius: 999px; width: ' + (x.v / chMax * 100).toFixed(1) + '%; background: ' + x.col }; });
+        var mbtn = function (k, l, sk, df) { sk = sk || 'azMode'; var on = (st[sk] || df || 'baht') === k; return { label: l, pressed: String(on), pick: function () { var o = {}; o[sk] = k; self.setState(o); }, st: 'min-height: 34px; padding: 0 14px; border-radius: 999px; font: inherit; font-size: 13px; cursor: pointer; border: 1px solid ' + (on ? 'var(--brand); background: var(--brand); color: var(--card)' : 'var(--line2); background: transparent; color: var(--ink)') }; };
+
+        /* ---------- ยอดต่อวันรายเดือน แยกสาขา ---------- */
+        var ser = us.map(function (u, k) { return { name: nm(u), color: colOf(us[k]), width: 3, dots: true, pts: mons.map(function (m, j) { var n = ndays(u, m.d0, m.d1); return n ? [j, m.by[u].t / n, nm(u) + ' ' + m.w.label + ': เฉลี่ย ' + S.fmt(m.by[u].t / n) + ' บาท/วัน (' + n + ' วัน)'] : null; }).filter(Boolean) }; });
+        var ln = pbLine(mons.length, ser, mons.map(function (m, j) { return [j, m.w.label]; }));
+        ser.forEach(function (s, k) { s.pts.forEach(function (q) { var other = ser.length > 1 ? (ser[1 - k].pts.filter(function (z) { return z[0] === q[0]; })[0] || [0, 0])[1] : 0, below = ser.length > 1 && q[1] < other;
+          ln.labs.push({ st: 'left: ' + ln.X(q[0]).toFixed(2) + '%; bottom: ' + ln.Y(q[1]).toFixed(2) + '%; font-weight: 700; color: ' + s.color + '; text-shadow: 0 0 3px var(--c-halo), 0 0 6px var(--c-halo)' + (below ? '; transform: translate(-50%, 24px)' : ''), v: S.fmt(q[1] / 1000, 1) + 'K' }); }); });
+
+        /* ---------- วันในสัปดาห์ (ช่วงที่เลือก) ---------- */
+        var DW = this.__dow(c.cur, us), dmx = pbNice(Math.max.apply(null, us.reduce(function (z, u) { return z.concat(DW[u]); }, [1])) * 1.12);
+        var dow = AZ_DOW.map(function (d, w) { return { d: d, lst: w > 4 ? 'font-size: 13px; font-weight: 700; color: var(--num); text-align: center; flex: 1' : 'font-size: 13px; color: var(--muted); text-align: center; flex: 1', bars: us.map(function (u, k) { var v = DW[u][w]; return { v: v ? S.fmt(v / 1000, 1) : '', st: 'width: 100%; border-radius: 4px 4px 0 0; height: ' + (v / dmx * 100).toFixed(1) + '%; background: ' + colOf(us[k]) + (w > 4 ? '' : '; opacity: .72'), tip: nm(u) + ' ' + d + ' เฉลี่ย ' + S.fmt(v) + ' บาท/วัน' }; }) }; });
+        var leg = us.map(function (u, k) { return { v: nm(u), st: 'display: inline-block; width: 12px; height: 12px; border-radius: 3px; background: ' + colOf(us[k]) }; });
+
+        /* ---------- เทียบสาขา ---------- */
+        var SP = S.data.station_pl || { rows: [], months: [] }, fm = SP.months[SP.months.length - 1], spr = function (u) { return SP.rows.filter(function (r) { return r.co === S.U[u].company && r.dept === S.U[u].dept_code && r.month === fm; })[0]; };
+        var fmL = fm ? S.TH_M[+fm.slice(5) - 1] + ' ' + String(+fm.slice(0, 4) + 543).slice(2) : '', prelim = SP.flags && SP.flags[fm] ? ' · เบื้องต้น' : '';
+        var bA = us.map(function (u) { return agg(c.cur, [u], c.a, c.b); }), bB = us.map(function (u) { return c.cp ? agg(c.cmp, [u], c.cp[0], c.cp[1]) : null; });
+        var cellSt = function (col, bold) { return NUM + 'padding: 10px; border-bottom: 1px solid var(--line); text-align: right; font-size: 15px; font-weight: ' + (bold ? 600 : 500) + '; color: ' + (col || 'var(--ink)'); };
+        var rowB = function (label, sub, f, col, bold) { return { label: label, sub: sub, cells: us.map(function (u, k) { var v = f(u, k); return { v: v, st: cellSt(col ? col(u, k) : null, bold) }; }) }; };
+        var cmpT = [
+          rowB('ยอดขาย', 'ช่วงที่เลือก · บาท', function (u, k) { return S.fmt(bA[k].t); }, function () { return 'var(--num)'; }, true),
+          rowB('เทียบช่วงก่อน', '', function (u, k) { return bB[k] && bB[k].t ? S.pct(bA[k].t, bB[k].t) : 'N/A'; }, function (u, k) { return bB[k] && bB[k].t ? dcol(bA[k].t - bB[k].t) : 'var(--muted)'; }),
+          rowB('ยอดเฉลี่ยต่อวัน', 'บาท', function (u, k) { return S.fmt(bA[k].pd); }),
+          rowB('ผ่าน App', '% ของเครื่องดื่ม', function (u, k) { return p1(sh(bA[k].ch[0], bA[k].bv)); }),
+          rowB('ผ่านเดลิเวอรี', '% ของเครื่องดื่ม', function (u, k) { return p1(sh(bA[k].del, bA[k].bv)); }),
+          rowB('เบเกอรี่และสินค้าอื่น', '% ของยอดขาย', function (u, k) { return p1(sh(bA[k].oth, bA[k].t)); }),
+          rowB('ทำได้เทียบเป้า', (O.label || '') + ' · รวม VAT', function (u) { var t = tg.filter(function (x) { return x.u === u; })[0]; return t ? S.fmt(t.v / t.t * 100, 0) + '%' : 'N/A'; }, function (u) { var t = tg.filter(function (x) { return x.u === u; })[0]; return t ? dcol(t.v - t.t) : 'var(--muted)'; }),
+          rowB('อัตรากำไรขั้นต้น', 'ตามบัญชี ' + fmL + prelim, function (u) { var r = spr(u); return r && r.rev ? p1(r.gp / r.rev * 100) : 'N/A'; }),
+          rowB('กำไรส่วนเกินของสาขา', 'ตามบัญชี ' + fmL + prelim + ' · บาท', function (u) { var r = spr(u); return r ? S.fmt(r.contrib) : 'N/A'; }, function (u) { var r = spr(u); return r ? dcol(r.contrib) : 'var(--muted)'; }, true)];
+        /* เดือนที่กำไรส่วนเกินมากกว่ากำไรขั้นต้น = มีการกลับรายการค่าใช้จ่าย */
+        var rev = {}; SP.rows.forEach(function (r) { us.forEach(function (u) { if (r.co === S.U[u].company && r.dept === S.U[u].dept_code && r.contrib > r.gp) rev[r.month] = 1; }); });
+        var plNote = 'กำไรส่วนเกิน = รายได้ − ต้นทุน − ค่าใช้จ่ายที่ลงแผนกนี้ ยังไม่หักค่าเสื่อมและส่วนกลาง' + (Object.keys(rev).length ? ' · ⚠ ' + Object.keys(rev).sort().map(function (m) { return S.TH_M[+m.slice(5) - 1] + ' ' + String(+m.slice(0, 4) + 543).slice(2); }).join(', ') + ' มีการกลับรายการค่าใช้จ่าย กำไรเดือนนั้นจึงสูงกว่าปกติ ไม่ควรใช้เปรียบเทียบ' : '');
+
+        /* กำไรขั้นต้นรายเดือนตามบัญชี (ไม่ใช้กำไรส่วนเกิน เพราะมีเดือนที่กลับรายการค่าใช้จ่าย) */
+        var gm = SP.months.slice(-12), gs = us.map(function (u, k) { return { name: nm(u), color: colOf(us[k]), width: 3, dots: true, pts: gm.map(function (m, j) { var r = SP.rows.filter(function (x) { return x.co === S.U[u].company && x.dept === S.U[u].dept_code && x.month === m; })[0]; return r ? [j, r.gp, nm(u) + ' ' + S.TH_M[+m.slice(5) - 1] + ': ' + S.fmt(r.gp) + ' บาท (' + p1(sh(r.gp, r.rev)) + ' ของรายได้)'] : null; }).filter(Boolean) }; });
+        var gp = pbLine(gm.length, gs, gm.map(function (m, j) { return [j, S.TH_M[+m.slice(5) - 1]]; }));
+
+        /* ---------- สินค้า ---------- */
+        var cats = Object.keys(AZ_CATC).map(function (k) { return { k: k, v: A.cat[k] || 0, p: B ? B.cat[k] || 0 : null }; }).filter(function (x) { return x.v || x.p; });
+        var catV = cats.map(function (x) { return { name: x.k, v: S.mb(x.v), s: p1(sh(x.v, A.t)), d: B && x.p ? S.pct(x.v, x.p) : '–', dSt: NUM + 'font-size: 13px; font-weight: 600; text-align: right; color: ' + (B && x.p ? dcol(x.v - x.p) : 'var(--muted)'), dot: 'width: 10px; height: 10px; border-radius: 50%; flex: none; background: ' + AZ_CATC[x.k], seg: 'height: 100%; width: ' + Math.max(0, sh(x.v, A.t) || 0).toFixed(2) + '%; background: ' + AZ_CATC[x.k] }; });
+        var pm = {}, zero = 0, under = 0, underV = 0;
+        c.cur.forEach(function (l) { if (bev(l) || l[11]) return; var o = pm[l[3]] = pm[l[3]] || { i: l[3], v: 0, q: 0, cv: 0, cc: 0, p: 0 }; o.v += l[7]; o.q += l[5]; if (l[8] > 0) { o.cv += l[7]; o.cc += l[8]; } if (Math.abs(l[7]) < 0.005) zero++; else if (l[8] > l[7]) { under++; underV += l[8] - l[7]; } });
+        c.cmp.forEach(function (l) { if (!bev(l) && !l[11] && pm[l[3]]) pm[l[3]].p += l[7]; });
+        var pl = Object.keys(pm).map(function (k) { return pm[k]; }).sort(function (x, y) { return y.v - x.v; }), pMax = pl.length ? pl[0].v : 1;
+        var gpOf = function (o) { return o.cv > 0 && o.cc > 0 ? (1 - o.cc / o.cv) * 100 : null; };
+        var prods = pl.slice(0, 10).map(function (o, k) { var g = gpOf(o); return { n: k + 1, name: P[o.i].name.replace(/^A\d+_/, '').replace(/\s*\([^)]*\)\s*$/, ''), cat: azCat(P[o.i]), q: S.fmt(o.q), v: S.fmt(o.v), bar: 'height: 100%; border-radius: 999px; background: ' + AZ_CATC[azCat(P[o.i])] + '; width: ' + (o.v / pMax * 100).toFixed(1) + '%', d: B ? (!(o.p > 0) ? 'ใหม่' : o.v / o.p > 4 ? 'ฐานต่ำ' : S.pct(o.v, o.p)) : '–', dSt: cellSt(B && o.p > 0 && o.v / o.p <= 4 ? dcol(o.v - o.p) : 'var(--muted)'), g: g == null ? 'N/A' : p1(g), gSt: cellSt(g == null ? 'var(--muted)' : g < 20 ? DOWN : 'var(--ink)') }; });
+        var gv = pl.reduce(function (s, o) { return s + o.cv; }, 0), gc = pl.reduce(function (s, o) { return s + o.cc; }, 0);
+        var prodNote = 'กำไรขั้นต้นเฉลี่ยของสินค้ากลุ่มนี้ ' + (gv ? p1((1 - gc / gv) * 100) : 'N/A') + ' (ต้นทุนในใบขาย) · ให้ฟรีหรือราคา 0 บาท ' + zero + ' รายการ · ขายต่ำกว่าต้นทุนที่บันทึก ' + under + ' รายการ รวม ' + S.fmt(underV) + ' บาท — เป็นได้ทั้งโปรโมชันและต้นทุนที่บันทึกคลาดเคลื่อน';
+
+        /* ---------- ปุ่มตาราง ---------- */
+        var TBL = st.pbTbl || {}, thL = 'padding: 8px 10px; border-bottom: 2px solid var(--line2); font-size: 13px; color: var(--muted); text-align: left; font-weight: 600; white-space: nowrap', thR = thL.replace('text-align: left', 'text-align: right');
+        var tdL = 'padding: 8px 10px; border-bottom: 1px solid var(--line); color: var(--ink); white-space: nowrap', tdR = tdL + "; text-align: right; font-family: 'Outfit', sans-serif";
+        var mk = function (key, name, cols, rows) { var on = !!TBL[key]; return { on: on, pressed: String(on), lbl: on ? 'ซ่อนตาราง' : 'ตาราง', st: 'min-height: 34px; padding: 0 14px; border-radius: 999px; font: inherit; font-size: 13px; cursor: pointer; border: 1px solid ' + (on ? 'var(--brand); background: var(--brand); color: var(--card)' : 'var(--line2); background: transparent; color: var(--ink)'),
+          toggle: function () { var t = Object.assign({}, st.pbTbl || {}); t[key] = !on; self.setState({ pbTbl: t }); }, csv: function () { S.csv('STAR_Cafe_Amazon_' + name + '.csv', cols, rows.map(function (r) { return r.map(function (v) { return typeof v === 'number' ? +v.toFixed(2) : v; }); })); },
+          cols: cols.map(function (h, j) { return { h: h, st: j ? thR : thL }; }), rows: rows.map(function (r) { return { cells: r.map(function (v, j) { return { v: typeof v === 'number' ? S.fmt(v) : v, st: j ? tdR : tdL }; }) }; }) }; };
+        var tb = { azch: mk('azch', 'ช่องทางรายเดือน', ['เดือน'].concat(AZ_CH.map(function (x) { return x[0]; }), ['รวมเครื่องดื่ม']), mons.map(function (m) { return [m.w.label + (m.part ? ' (ยังไม่จบเดือน)' : '')].concat(m.a.ch, [m.a.bv]); })),
+          azpd: mk('azpd', 'ยอดต่อวันรายเดือน', ['เดือน'].concat(us.map(nm)), mons.map(function (m) { return [m.w.label].concat(us.map(function (u) { var n = ndays(u, m.d0, m.d1); return n ? m.by[u].t / n : '–'; })); })),
+          azdw: mk('azdw', 'วันในสัปดาห์', ['วัน'].concat(us.map(nm)), AZ_DOW.map(function (d, w) { return [d].concat(us.map(function (u) { return DW[u][w]; })); })) };
+        var po = this.__pos(us, c.a, c.b, mk, mbtn, colOf); Object.assign(tb, po.tb || {});
+        var need = (po.on ? [] : [['เมนูไหนขายดี และขายกี่แก้ว', 'Sale Mix Report By Hour (Sales) จาก POS ของ OR'], ['ช่วงเวลาไหนลูกค้าเยอะ', 'Sale Mix Report By Hour (Sales) จาก POS ของ OR'], ['ลูกค้าซื้อต่อบิลเท่าไร', 'รายงานตามประเภทการขาย แบบแสดงรายบิล']])
+          .concat(po.on && po.miss.length ? [['เมนูและช่วงเวลาขายของ' + po.miss.map(nm).join(', '), 'ไฟล์ Export ชุดเดียวกันจาก POS ของสาขานี้']] : [], po.on && po.noBill.length ? [['ลูกค้า' + po.noBill.map(nm).join(', ') + ' ซื้อต่อบิลเท่าไร', 'รายงานตามประเภทการขาย แบบแสดงรายบิล']] : [], po.on && po.months < 2 ? [['เมนูไหนกำลังขายดีขึ้นหรือแย่ลง', 'ไฟล์ Export ชุดเดียวกันของเดือนอื่นอย่างน้อย 1 เดือน']] : [],
+            [['ช่องทางไหนกำไรดีที่สุด', 'ค่าคอมมิชชันของแต่ละแอป และยืนยันว่ายอดที่บัญชีคีย์หักแล้วหรือยัง'], ['เมนูไหนกำไรต่อแก้วดีที่สุด', 'ต้นทุนวัตถุดิบต่อแก้วของแต่ละเมนู']]).map(function (x) { return { q: x[0], n: x[1] }; });
+
+        return Object.assign(th, { pt: stamp(' · Café Amazon'), pb: { tb: tb }, az: { empty: !c.cur.length, some: !!c.cur.length, sub: 'ช่องทางขาย จังหวะการขาย และกำไรของร้าน Café Amazon ในสถานี · ' + us.map(nm).join(' · '), kpis: kpis, ins: ins, insSub: 'คำนวณจากเดือนที่จบแล้ว' + (FM ? 'ถึง ' + FM.w.label : '') + ' · ไม่เปลี่ยนตามช่วงเวลา แต่เปลี่ยนตามสาขาที่เลือก',
+          bars: bars, chl: chl, chLeg: AZ_CH.map(function (x) { return { v: x[0], st: 'display: inline-block; width: 12px; height: 12px; border-radius: 3px; background: ' + x[2] }; }), modes: [mbtn('baht', 'บาท'), mbtn('pct', 'สัดส่วน %')], label: S.rangeLabel(c.a, c.b), cmp: c.cp ? 'เทียบ ' + S.rangeLabel(c.cp[0], c.cp[1]) : 'ไม่มีช่วงเปรียบเทียบ',
+          ln: ln, gp: gp, dow: dow, leg: leg, heads: us.map(function (u) { return { v: nm(u) }; }), cmpT: cmpT, plNote: plNote, cats: catV, prods: prods, prodNote: prodNote, need: need, bevNote: po.on ? 'เครื่องดื่มเป็นยอดรวมตามบัญชี เมนูดูในส่วนเครื่อง POS ด้านบน' : 'เครื่องดื่มเป็นยอดรวม ไม่แยกเมนู' }, po: po });
+      }
+      /* ยอดเฉลี่ยต่อวันของแต่ละวันในสัปดาห์ (จ.–อา.) นับเฉพาะวันที่มีเอกสาร */
+      __dow(rows, us) {
+        var d = {}, o = {}; us.forEach(function (u) { d[u] = {}; });
+        rows.forEach(function (l) { if (d[l[2]]) d[l[2]][l[0]] = (d[l[2]][l[0]] || 0) + l[7]; });
+        us.forEach(function (u) { var s = [0, 0, 0, 0, 0, 0, 0], n = [0, 0, 0, 0, 0, 0, 0]; Object.keys(d[u]).forEach(function (k) { var w = (S.dayDate(+k).getUTCDay() + 6) % 7; s[w] += d[u][k]; n[w]++; }); o[u] = s.map(function (v, i) { return n[i] ? v / n[i] : 0; }); });
+        return o;
+      }
+    };
+  };
+
+  return { 'CafeAmazon.dc.html': Amazon, 'Main.dc.html': Main, 'Products.dc.html': Products, 'Stations.dc.html': Stations, 'Wholesale.dc.html': Wholesale, 'PTBusinessIntelligence.dc.html': PTBI, 'Finance.dc.html': Fin, 'Profit.dc.html': Profit, 'Cash.dc.html': Cash, 'Ops.dc.html': Ops, 'Strategy.dc.html': Strategy, 'Project.dc.html': Project, 'Maint.dc.html': Maint, 'Issues.dc.html': Issues };
 })();

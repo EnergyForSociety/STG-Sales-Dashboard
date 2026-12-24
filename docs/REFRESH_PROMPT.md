@@ -11,6 +11,7 @@
 | งานซ่อม | ไฟล์ส่งออกจาก Factorium | `raw/factorium_STG_<วันที่>.xlsx` |
 | โครงการ | ClickUp + เอกสารจัดซื้อ TRCloud | `raw/clickup_STG_<วันที่>.json`, `raw/trcloud_project_docs_<วันที่>.json` |
 | Power BI | Semantic Model 20 สาขา (อ่านอย่างเดียว) | `raw/ptbi/<รหัสสาขา>.json` |
+| Café Amazon จาก POS ของ OR | ผู้ใช้ Export จาก Back Office สาขาละ 3 ไฟล์ต่อเดือน: ① Sale Mix Report By Hour เลือก **Sales** ② รายงานตามประเภทการขาย แสดงรายบิล ③ รายงานเดียวกัน แสดงรายสินค้า | `raw/or_pos/*.xlsx` ชื่ออะไรก็ได้ เก็บไฟล์เดือนเก่าไว้ด้วย |
 
 - งบทดลองกับงบแยกแผนกของเดือนเดียวกันต้องดึงติดกัน ถ้ามีคนลงบัญชีระหว่างดึง ขั้นตอนสร้างข้อมูลจะหยุดและบอกบัญชีที่ต่าง ให้ดึงทั้งคู่ใหม่
 - เดือนเก่าที่บัญชีแก้ย้อนหลังต้องดึงใหม่ด้วย
@@ -27,6 +28,7 @@ python3 scripts/import_maintenance.py raw/factorium_STG_<วันที่>.xls
 python3 scripts/import_projects.py
 python3 scripts/import_ptbi.py
 python3 scripts/validate_ptbi.py
+python3 scripts/import_or_pos.py         # เมนู แก้ว บิล ช่วงเวลาของ Café Amazon — หยุดเองถ้ารวมไม่เท่ายอดท้ายรายงาน
 python3 scripts/build_fin.py --tb raw/finance/tb --acct <ไฟล์บัญชีกลุ่ม> --prior <ไฟล์บัญชี TWP>
 python3 scripts/build_station_pl.py      # กำไรรายสถานี — หยุดเองถ้าผลรวมไม่เท่าหน้าการเงิน
 python3 scripts/build_monthly.py         # ตาราง MoM/YoY · ผลงานเทียบเป้า · ประเด็นข้อมูล

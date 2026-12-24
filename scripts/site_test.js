@@ -10,7 +10,7 @@ const srv = http.createServer((q, r) => { const f = path.join(site, decodeURICom
 
 let pass = 0; const fails = [];
 const ok = (cond, name, detail) => { if (cond) { pass++; console.log('  ✓ ' + name); } else { fails.push(name + (detail ? ' — ' + detail : '')); console.log('  ✗ ' + name + (detail ? ' — ' + detail : '')); } };
-const PAGES = ['Main', 'Products', 'Stations', 'Wholesale', 'PTBusinessIntelligence', 'Finance', 'Profit', 'Cash', 'Project', 'Strategy', 'Ops', 'Maint', 'Issues'];
+const PAGES = ['Main', 'Products', 'Stations', 'Wholesale', 'PTBusinessIntelligence', 'CafeAmazon', 'Finance', 'Profit', 'Cash', 'Project', 'Strategy', 'Ops', 'Maint', 'Issues'];
 const GROUPS = ['Executive', 'การขาย', 'การเงิน', 'โครงการ', 'กลยุทธ์', 'ปฏิบัติการ', 'สถานะข้อมูล'];
 
 srv.listen(8099, async () => {
@@ -145,8 +145,8 @@ srv.listen(8099, async () => {
     const hasCard = D.branches.some(x => JSON.stringify(x).match(/CARD_NO|CUSTOMER_NAME|\b\d{16}\b/));
     return { subs, cur, t, g, b, mt, n: D.branches.length, ok: D.meta.models_ok, hasCard, rows: root.querySelectorAll('section[aria-label="B · จัดอันดับสาขา"] tbody tr').length };
   });
-  ok(pb.subs.join('|') === 'ธุรกิจและสินค้า|บริษัทและสถานี|ลูกค้าค้าส่ง|PT Business Intelligence' && pb.cur.includes('การขาย') && pb.cur.includes('PT Business Intelligence'),
-    'PT Business Intelligence เป็นเมนูย่อยลำดับที่ 4 ใต้หมวดการขาย (ไม่เพิ่มเมนูหลัก)', pb.subs.join(' / '));
+  ok(pb.subs.join('|') === 'ธุรกิจและสินค้า|บริษัทและสถานี|ลูกค้าค้าส่ง|PT Business Intelligence|Café Amazon' && pb.cur.includes('การขาย') && pb.cur.includes('PT Business Intelligence'),
+    'PT Business Intelligence และ Café Amazon เป็นเมนูย่อยใต้หมวดการขาย (ไม่เพิ่มเมนูหลัก)', pb.subs.join(' / '));
   const mtxt = (pb.t.match(/ยอดขายก่อนส่วนลด\s*([\d.,]+)\s*ล้านบาท/) || [])[1];
   ok(mtxt && Math.abs(parseFloat(mtxt) - pb.g / 1e6) < 0.006, 'ยอดรวมกลุ่ม = ผลรวมยอดรายวันทุกสาขาถึงวันที่ข้อมูลครบ', mtxt + ' vs ' + (pb.g / 1e6).toFixed(2));
   const pen = (pb.t.match(/สัดส่วนรายการสมาชิก\s*([\d.]+)%/) || [])[1];
@@ -243,6 +243,20 @@ srv.listen(8099, async () => {
   const gp = await p.evaluate(() => { const S = STAR, keep = S.S.preset; S.S.preset = 'mtd'; const c = S.ctx(), g = S.gapInfo(c);
     let miss = 0; g.units.forEach(u => { miss += S.unitGaps(u.ui, c.a, c.b).length; }); const r = { n: g.units.length, miss, note: S.F.note(), sum: g.units.reduce((a, u) => a + u.cur, 0) }; S.S.preset = keep; S.applyPreset(); return r; });
   ok(gp.miss === gp.sum && (gp.n === 0 || /ไม่มีเอกสารขายใน TRCloud/.test(gp.note)), 'ช่วงที่เอกสารขายขาดบางวัน มีคำเตือนรายหน่วยพร้อมผลเทียบเฉพาะวันที่ครบ', JSON.stringify(gp).slice(0, 200));
+  const az = await p.evaluate(async () => { const wait = ms => new Promise(r => setTimeout(r, ms)), S = STAR; S.S.preset = 'lastmonth'; S.S.azBr = ''; location.hash = '#/CafeAmazon'; await wait(1500);
+    const U = S.U, on = l => U[l[2]].unit_name === 'Café Amazon' && S.P[l[3]].include && l[0] >= S.S.from && l[0] <= S.S.to, t = () => document.getElementById('dc-root').innerText;
+    const all = S.L.filter(on).reduce((a, l) => a + l[7], 0), one = U.find(u => u.unit_name === 'Café Amazon').station_id, v = S.L.filter(l => on(l) && U[l[2]].station_id === one).reduce((a, l) => a + l[7], 0);
+    const r = { all: t().includes(S.fmt(all / 1e6, 2)), wait: /รอข้อมูล/.test(t()) && /ค่าคอมมิชชันของแต่ละแอป/.test(t()), pos: await (async () => { const rs = S.data.orpos.rows, sec = document.querySelector('section[aria-label="ข้อมูลจากเครื่อง POS"]'); if (!rs.length) return !!sec && /ยังไม่มีไฟล์/.test(sec.innerText); const ym = rs.map(r => r.ym).sort().pop(), h = rs.filter(r => r.ym === ym), cups = h.reduce((a, r) => a + r.items.filter(i => i.k === 'brew').reduce((b, i) => b + i.q, 0), 0), bills = h.reduce((a, r) => a + (r.daily || []).reduce((b, d) => b + d[2], 0), 0), x = sec.innerText; return x.includes(S.fmt(cups) + ' แก้ว') && (!bills || x.includes(S.fmt(bills) + ' บิล')) && /TRCloud/.test(x); })(), ins: document.querySelectorAll('section[aria-label="Insight"] article').length };
+    S.S.azBr = one; S.fire(); await wait(1200); r.one = t().includes(S.fmt(v)); r.heads = document.querySelectorAll('section[aria-label="เทียบสาขา"] thead th').length; S.S.azBr = ''; S.fire(); return r; });
+  ok(az.all && az.one && az.heads === 2 && az.ins >= 3, 'หน้า Café Amazon: ยอดเท่ากับบรรทัดขายของหน่วย Café Amazon และกรองรายสาขาได้', JSON.stringify(az));
+  ok(az.pos, 'หน้า Café Amazon: จำนวนแก้วและบิลตรงกับไฟล์ POS และบอกผลเทียบกับ TRCloud');
+  ok(az.wait, 'หน้า Café Amazon บอกคำถามที่ยังตอบไม่ได้แทนการประมาณตัวเลข');
+  const exT = await p.evaluate(async () => { const wait = ms => new Promise(r => setTimeout(r, ms)); location.hash = '#/PTBusinessIntelligence'; await wait(1500);
+    let miss = 0; const cos = STAR.data.ptbi.branches, from = '2026-01', el = document.querySelectorAll('#dc-root select')[1];
+    el.value = from; el.dispatchEvent(new Event('change', { bubbles: true })); await wait(1500);
+    cos.forEach(b => (b.monthly || []).forEach(r => { if (r[0] >= from && r[0] <= b.complete.slice(0, 7) && r[9] && r[1] == null) miss += r[9]; }));
+    const t = document.getElementById('dc-root').innerText, m = t.match(/ไม่รวมเป้า ([\d.,]+(?: ล้าน)?)/); return { exp: miss ? STAR.mb(miss) : null, got: m ? m[1] : null, black: /ขีดดำ/.test(t) }; });
+  ok(exT.exp === exT.got && !exT.black, 'เกจเทียบเป้าบอกเป้าที่ไม่ได้นับ (เดือนที่ Power BI ไม่มียอดขาย)', JSON.stringify(exT));
   const cl = await p.evaluate(async () => { const S = STAR, out = []; location.hash = '#/Main'; const wait = ms => new Promise(r => setTimeout(r, ms)); await wait(600);
     for (const x of ['mtd', 'lastmonth', 'm2026-09', 'm2026-05']) { S.S.preset = x; S.fire(); await wait(1500); const c = S.ctx();
       const e = [...document.querySelectorAll('#dc-root span')].find(e => /^[+−][\d.,]+ ล้านบาท$/.test(e.innerText.trim()) && getComputedStyle(e).fontSize === '32px');
