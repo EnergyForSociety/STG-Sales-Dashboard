@@ -1492,7 +1492,7 @@ window.STAR_PAGES = (function () {
       if (s.dots) s.pts.forEach(function (p) { o.dots.push({ st: 'left: ' + X(p[0]).toFixed(2) + '%; bottom: ' + Y(p[1]).toFixed(2) + '%; background: ' + s.color, tip: p[2] || '' }); });
       if (s.labels && s.pts.length) {
         var idx = s.pts.length <= 12 ? s.pts.map(function (p, i) { return i; }) : (function () { var lo = 0, hi = 0; s.pts.forEach(function (p, i) { if (p[1] < s.pts[lo][1]) lo = i; if (p[1] > s.pts[hi][1]) hi = i; }); return [lo, hi, s.pts.length - 1]; })();
-        idx.forEach(function (i) { var p = s.pts[i]; o.labs.push({ st: 'left: ' + X(p[0]).toFixed(2) + '%; bottom: ' + Y(p[1]).toFixed(2) + '%; color: ' + s.color + '; font-weight: 700; text-shadow: 0 0 3px var(--c-halo), 0 0 3px var(--c-halo), 0 0 6px var(--c-halo)', v: (s.fmt || pbK)(p[1]) }); });
+        idx.forEach(function (i) { var p = s.pts[i], low = opt.split && series.some(function (z, j) { return j !== k && z.pts.some(function (q) { return q[0] === p[0] && (q[1] > p[1] || (q[1] === p[1] && j < k)); }); }); o.labs.push({ st: (low ? 'transform: translate(-50%, calc(100% + 8px)); ' : '') + 'left: ' + X(p[0]).toFixed(2) + '%; bottom: ' + Y(p[1]).toFixed(2) + '%; color: ' + s.color + '; font-weight: 700; text-shadow: 0 0 3px var(--c-halo), 0 0 3px var(--c-halo), 0 0 6px var(--c-halo)', v: (s.fmt || pbK)(p[1]) }); });
       }
       if (s.name) o.leg.push({ v: s.name, st: 'background: ' + s.color });
     });
@@ -2358,7 +2358,7 @@ window.STAR_PAGES = (function () {
           var tM = []; tU.forEach(function (t) { t.l.forEach(function (r) { if (tM.indexOf(r.ym) < 0) tM.push(r.ym); }); }); tM.sort();
           var MET = { cup: ['แก้ว/วัน', 'เครื่องดื่มชงเฉลี่ยต่อวัน (แก้ว)', function (r) { return sum(r.menu_cost, function (x) { return x.q; }) / r.days; }, 0], bill: ['บิล/วัน', 'จำนวนบิลเฉลี่ยต่อวัน', function (r) { return sum(r.daily, function (d) { return d[2]; }) / r.days; }, 0], avg: ['บาท/บิล', 'ยอดเฉลี่ยต่อบิล (บาท รวม VAT)', function (r) { return r.net / sum(r.daily, function (d) { return d[2]; }); }, 1], pro: ['กำไร/แก้ว', 'กำไรต่อแก้วหลังหักต้นทุนมาตรฐานของ OR (บาท ก่อน VAT)', function (r) { var q = 0, p = 0; r.menu_cost.forEach(function (x) { q += x.q; p += x.x - x.cost; }); return p / q; }, 1] };
           var tk = st.orT || 'cup', T0 = MET[tk]; trend.sub = T0[1] + ' · เริ่มแกนที่ 0'; trend.modes = Object.keys(MET).map(function (k) { return mbtn(k, MET[k][0], 'orT', 'cup'); });
-          trend.ln = pbLine(tM.length, tU.map(function (t) { return { name: nm(t.u), color: colOf(t.u), width: 3, dots: true, labels: true, fmt: function (v) { return S.fmt(v, T0[3]); }, pts: t.l.map(function (r) { return [tM.indexOf(r.ym), T0[2](r), nm(t.u) + ' ' + mL(r.ym) + ': ' + S.fmt(T0[2](r), 1) + ' ' + T0[0]]; }) }; }), tM.map(function (m, j) { return [j, mL(m, false)]; }), { yfmt: function (v) { return S.fmt(v); } });
+          trend.ln = pbLine(tM.length, tU.map(function (t) { return { name: nm(t.u), color: colOf(t.u), width: 3, dots: true, labels: true, fmt: function (v) { return S.fmt(v, T0[3]); }, pts: t.l.map(function (r) { return [tM.indexOf(r.ym), T0[2](r), nm(t.u) + ' ' + mL(r.ym) + ': ' + S.fmt(T0[2](r), 1) + ' ' + T0[0]]; }) }; }), tM.map(function (m, j) { return [j, mL(m, false)]; }), { split: true, yfmt: function (v) { return S.fmt(v); } });
           trend.t = mk('ortr', 'POS_แนวโน้มรายเดือน', ['เดือน', 'สาขา'].concat(Object.keys(MET).map(function (k) { return MET[k][0]; })), tU.reduce(function (z, t) { return z.concat(t.l.map(function (r) { return [mL(r.ym), nm(t.u)].concat(Object.keys(MET).map(function (k) { return S.fmt(MET[k][2](r), k === 'cup' || k === 'bill' ? 0 : 1); })); })); }, []));
           /* เดือนหลัก = เดือนล่าสุดของช่วงที่เลือกที่มีไฟล์และมีเดือนก่อนให้เทียบ */
           var cm = tM.filter(function (m, j) { return j > 0 && m <= use[use.length - 1]; }).pop() || tM[1], ci = tM.indexOf(cm), vs = st.orV || 'm1', rf = tM.slice(Math.max(0, ci - (vs === 'm3' ? 3 : 1)), ci);
@@ -2473,7 +2473,7 @@ window.STAR_PAGES = (function () {
 
         /* ---------- ยอดต่อวันรายเดือน แยกสาขา ---------- */
         var ser = us.map(function (u, k) { return { name: nm(u), color: colOf(us[k]), width: 3, dots: true, pts: mons.map(function (m, j) { var n = ndays(u, m.d0, m.d1); return n ? [j, m.by[u].t / n, nm(u) + ' ' + m.w.label + ': เฉลี่ย ' + S.fmt(m.by[u].t / n) + ' บาท/วัน (' + n + ' วัน)'] : null; }).filter(Boolean) }; });
-        var ln = pbLine(mons.length, ser, mons.map(function (m, j) { return [j, m.w.label]; }));
+        var ln = pbLine(mons.length, ser, mons.map(function (m, j) { return [j, m.w.label]; }), { split: true });
         ser.forEach(function (s, k) { s.pts.forEach(function (q) { var other = ser.length > 1 ? (ser[1 - k].pts.filter(function (z) { return z[0] === q[0]; })[0] || [0, 0])[1] : 0, below = ser.length > 1 && q[1] < other;
           ln.labs.push({ st: 'left: ' + ln.X(q[0]).toFixed(2) + '%; bottom: ' + ln.Y(q[1]).toFixed(2) + '%; font-weight: 700; color: ' + s.color + '; text-shadow: 0 0 3px var(--c-halo), 0 0 6px var(--c-halo)' + (below ? '; transform: translate(-50%, 24px)' : ''), v: S.fmt(q[1] / 1000, 1) + 'K' }); }); });
 
@@ -2504,7 +2504,7 @@ window.STAR_PAGES = (function () {
 
         /* กำไรขั้นต้นรายเดือนตามบัญชี (ไม่ใช้กำไรส่วนเกิน เพราะมีเดือนที่กลับรายการค่าใช้จ่าย) */
         var gm = SP.months.slice(-12), gs = us.map(function (u, k) { return { name: nm(u), color: colOf(us[k]), width: 3, dots: true, pts: gm.map(function (m, j) { var r = SP.rows.filter(function (x) { return x.co === S.U[u].company && x.dept === S.U[u].dept_code && x.month === m; })[0]; return r ? [j, r.gp, nm(u) + ' ' + S.TH_M[+m.slice(5) - 1] + ': ' + S.fmt(r.gp) + ' บาท (' + p1(sh(r.gp, r.rev)) + ' ของรายได้)'] : null; }).filter(Boolean) }; });
-        var gp = pbLine(gm.length, gs, gm.map(function (m, j) { return [j, S.TH_M[+m.slice(5) - 1]]; }));
+        var gp = pbLine(gm.length, gs, gm.map(function (m, j) { return [j, S.TH_M[+m.slice(5) - 1]]; }), { split: true });
 
         /* ---------- สินค้า ---------- */
         var cats = Object.keys(AZ_CATC).map(function (k) { return { k: k, v: A.cat[k] || 0, p: B ? B.cat[k] || 0 : null }; }).filter(function (x) { return x.v || x.p; });

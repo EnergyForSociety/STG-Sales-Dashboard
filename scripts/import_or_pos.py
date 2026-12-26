@@ -65,10 +65,19 @@ def by_hour(R, f):
         if abs(sum(num(r[i + 2]) for i, _ in hs) - v) > .01: die(f'{f}: {name} รายชั่วโมงรวมไม่เท่ายอดสรุป')
     foot = [r for r in R if r[0] == 'ยอดทั้งหมด'][0]; hv = [sum(o['vh'][j] for o in it.values()) for j in range(len(hs))]
     if abs(sum(o['v'] for o in it.values()) - num(foot[tot + 2])) > .01 or any(abs(hv[j] - num(foot[i + 2])) > .01 for j, (i, _) in enumerate(hs)): die(f'{f}: รวมรายการไม่เท่ายอดท้ายรายงาน')
+    # บางเดือนรายงานของ OR พิมพ์ยอดของตัวเลือกเสริมซ้ำสองบรรทัด ("ชื่อ (C)" กับ "ชื่อ" ตัวเลขเหมือนกันทุกชั่วโมง) → ตัดออกหนึ่งบรรทัด
+    seen, dup = {}, 0
+    for r in R[3:]:
+        if not (r[1] and r[2]) or kind(r[0]) != 'add' or not num(r[tot + 2]): continue
+        nm = re.sub(r'\s*\(C\)\s*$', '', re.sub(r'\s+', ' ', r[2]).strip()); k = (r[0], r[1], nm, r[3]); raw = tuple(num(x) for x in r[4:tot + 3])
+        if seen.get(k) == raw:
+            o = it[(r[0], r[1], nm)]; o['q'] -= num(r[tot]); o['v'] -= num(r[tot + 2]); dup += num(r[tot + 2])
+            for j, (i, _) in enumerate(hs): o['qh'][j] -= num(r[i]); o['vh'][j] -= num(r[i + 2])
+        seen[k] = raw
     I = lambda v: int(v) if v == int(v) else round(v, 2); by = lambda k: [I(sum(o['vh'][j] for o in it.values() if k is None or o['k'] == k)) for j in range(len(hs))]
     own = sum(num(r[tot]) for r in R[3:] if r[1] and r[2] and 'นำแก้วมาเอง' in r[2])
-    return site(sites[0], f), ym_of(*m.group(2, 3)), {'hours': [int(h.split(':')[0]) for _, h in hs], 'hv': by(None), 'hb': by('bake'), 'own': I(own),
-        'items': [{'n': o['n'], 'g': o['g'], 'c': o['c'], 'k': 'brew', 'q': I(o['q']), 'v': I(o['v']), 'qh': [I(x) for x in o['qh']]} for o in it.values() if o['k'] == 'brew']}, num(foot[tot + 2])
+    return site(sites[0], f), ym_of(*m.group(2, 3)), {'hours': [int(h.split(':')[0]) for _, h in hs], 'hv': by(None), 'hb': by('bake'), 'own': I(own), '_dup': dup,
+        'items': [{'n': o['n'], 'g': o['g'], 'c': o['c'], 'k': 'brew', 'q': I(o['q']), 'v': I(o['v']), 'qh': [I(x) for x in o['qh']]} for o in it.values() if o['k'] == 'brew']}, num(foot[tot + 2]) - dup
 
 
 def channel(R, f):
@@ -139,9 +148,12 @@ def main():
         key, ym, part, tot = r; e = out.setdefault((key, ym), {'co': key[0], 'dept': key[1], 'ym': ym})
         if set(part) & set(e): die(f'{b}: มีไฟล์รายงานชนิดเดียวกันของสาขาและเดือนนี้แล้ว')
         e.update(part); tots[key, ym][b] = tot
+        if part.get('_dup'): print(f"  ! {b}: ตัดบรรทัดตัวเลือกเสริมที่ OR พิมพ์ซ้ำ {part['_dup']:,.0f} บาท")
     for k, d in tots.items():
-        if max(d.values()) - min(d.values()) > .01: die(f'{k}: ไฟล์คนละรายงานรวมไม่เท่ากัน {d}')
-        out[k]['net'] = next(iter(d.values()))
+        dup = out[k].pop('_dup', 0); v = sorted(d.values())
+        # เมื่อมีบรรทัดซ้ำ ยอดจริงของบรรทัดนั้นหายไปจากรายงานรายชั่วโมง (ไม่กี่สิบบาท) จึงยอมต่างได้ไม่เกิน 100 บาท และใช้ยอดของรายงานอื่นเป็นหลัก
+        if v[-1] - v[0] > (100 if dup else .01) or (dup and len(set(v[1:])) > 1): die(f'{k}: ไฟล์คนละรายงานรวมไม่เท่ากัน {d}')
+        out[k]['net'] = v[-1]
     M = json.load(open(P('data', 'model.json'), encoding='utf-8')); ep = datetime.date.fromisoformat(M['meta']['epoch'])
     uix = {(u['company'], u['dept_code']): i for i, u in enumerate(M['units'])}
     fee = fees()
