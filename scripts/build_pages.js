@@ -39,7 +39,8 @@ fs.mkdirSync(out, { recursive: true });
 fs.writeFileSync(path.join(out, 'pages.json'), JSON.stringify({ order, titles, pages }));
 // ข้อมูลประกอบที่หน้าเว็บใช้คำนวณตามตัวกรอง: model.json (scripts/build_model.py) + ไฟล์จาก design/data
 // wc.json มาจาก scripts/build_wc.py (ลูกหนี้/เจ้าหนี้รายเอกสาร) · ที่เหลือมาจาก design/data
-const extra = { station_pl: null, strat: null, wc: null, stock: null, lpg: null, maint: null, ops: null, yoy: null, projects: null, ptbi: null, fin: null, orpos: null };
+const extra = { station_pl: null, strat: null, wc: null, stock: null, lpg: null, maint: null, ops: null, yoy: null, projects: null, ptbi: null, fin: null, orpos: null, biofuel: null };
+fs.copyFileSync(path.join(ROOT, 'config', 'policy_biofuel.json'), path.join(out, 'biofuel.json')); // นโยบาย B20/E20 (ข้อมูลสาธารณะ อัปเดตด้วยมือ)
 for (const [k, f] of Object.entries(extra)) if (f) fs.copyFileSync(path.join(ROOT, 'design', 'data', f), path.join(out, k + '.json'));
 if (!fs.existsSync(path.join(out, 'projects.json'))) { console.error('ไม่พบ data/projects.json — รัน python3 scripts/import_projects.py ก่อน (ดู docs/PROJECT-PAGE.md)'); process.exit(1); }
 if (!fs.existsSync(path.join(out, 'ptbi.json'))) { console.error('ไม่พบ data/ptbi.json — รัน python3 scripts/import_ptbi.py ก่อน (ดู docs/PTBI-DATA-INTEGRATION.md)'); process.exit(1); }

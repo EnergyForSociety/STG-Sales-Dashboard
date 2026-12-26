@@ -300,4 +300,31 @@ if fl:
         pdx = lambda k: {n_: sum(pm_[b, k][n_] for b in bb_) / dm_(k) for b in bb_ for n_ in pm_[b, k]}; a1, a0 = pdx(k1), pdx(k0); dl_ = sorted(((a1.get(n_, 0) - a0.get(n_, 0), n_) for n_ in set(a1) | set(a0)))
         for d_, n_ in dl_[-5:] + dl_[:5]: chk('POS เมนูขึ้นลง ' + n_, True, f"\n{n_}\n{'+' if d_ > 0 else '−'}{num(abs(d_), 1)}\n{num(a0.get(n_, 0), 1)} → {num(a1.get(n_, 0), 1)} แก้วต่อวัน" in XT)
 
+# ---------- 11) กลยุทธ์ B20 และ E20: คำนวณจาก IV3/CN3 ดิบ + นโยบายใน config/policy_biofuel.json ----------
+if 'กลยุทธ์ B20 และ E20' in D['Strategy|def']:
+    YS = D['Strategy|def']; YS = YS[YS.index('กลยุทธ์ B20 และ E20'):YS.index('ราคาหน้าปั๊ม:')]; BP = json.load(open(P('config', 'policy_biofuel.json'), encoding='utf-8'))
+    kd = lambda i: 'b20' if 'HSD_B20' in i else 'b7' if i.endswith('HSD_B7') else 'e20' if 'Gasohol_E20' in i else 'g95' if i.endswith('Gasohol_95') else 'g91' if i.endswith('Gasohol_91') else None
+    V = C.defaultdict(lambda: [0, 0, 0]); sg_ = set(); last_ = ''
+    for co in COS:
+        for k, sgn in (('iv', 1), ('cn', -1)):
+            for f in sorted(glob.glob(P('raw', f'{co.lower()}_{k}3_2026_p*.json'))):
+                for r in body(f):
+                    if (co, k, r['item_id']) in sg_: continue
+                    sg_.add((co, k, r['item_id'])); last_ = max(last_, r['issue_date']); z = kd(r['product_id'])
+                    if z: v = V[co, r.get('department') or '', r['issue_date'][:7], z]; v[0] += sgn * float(r['quantity'] or 0); v[1] += sgn * float(r['before_vat']); v[2] += sgn * float(r.get('cost') or 0)
+    dm = lambda m: calendar.monthrange(int(m[:4]), int(m[5:]))[1]; Ms = [m for m in sorted({k[2] for k in V}) if f'{m}-{dm(m):02d}' <= last_]; c_ = Ms[-1]; l3 = Ms[-3:]
+    Q = lambda st, m, *ks: sum(V[st + (m, k)][0] for k in ks); ST_ = sorted({k[:2] for k in V if k[2] == c_}); b_ = [t for t in ST_ if Q(t, c_, 'b20') > 0]; e_ = [t for t in ST_ if Q(t, c_, 'e20') > 0]
+    q20 = sum(Q(t, c_, 'b20') for t in ST_); qe = sum(Q(t, c_, 'e20') for t in ST_); d_ = sum(Q(t, c_, 'b7', 'b20') for t in ST_); g_ = sum(Q(t, c_, 'e20', 'g95', 'g91') for t in ST_)
+    gl = lambda l, k: sum(V[t + (m, k)][1] - V[t + (m, k)][2] for t in l for m in l3) / sum(V[t + (m, k)][0] for t in l for m in l3)
+    chk('B20 ลิตรเดือนล่าสุด', True, f'{num(q20)} ลิตร' in YS and f'เป็น {q20 / d_ * 100:.1f}% ของดีเซลทุกสาขาเรา' in YS); chk('E20 ลิตรเดือนล่าสุด', True, f'{num(qe)} ลิตร' in YS and f'เป็น {qe / g_ * 100:.1f}% ของแก๊สโซฮอล์ทุกสาขาเรา' in YS)
+    chk('B20/E20 ส่วนต่างราคา', True, f"{BP['prices']['b7'] - BP['prices']['b20']:.2f} บาท/ลิตร" in YS and f"อยู่ {BP['prices']['g95'] - BP['prices']['e20']:.2f} บาท" in YS)
+    chk('B20/E20 กำไรต่อลิตร', True, f"{num(gl(b_, 'b20'), 2)} บาท" in YS and f"B7 สาขาเดียวกัน {num(gl(b_, 'b7'), 2)} · E20 {num(gl(e_, 'e20'), 2)} เทียบแก๊สโซฮอล์ 95 {num(gl(e_, 'g95'), 2)}" in YS)
+    chk('แก๊สโซฮอล์ 91 ลิตร', True, f"{num(sum(Q(t, c_, 'g91') for t in ST_))} ลิตร" in YS)
+    s0 = next(m for m in Ms if any(Q(t, m, 'b20') for t in b_)); bf = Ms[Ms.index(s0) - 2:Ms.index(s0)]; pe = [t for t in ST_ if t[0] == b_[0][0] and t not in b_]
+    av = lambda l, mm, *ks: sum(Q(t, m, *ks) for t in l for m in mm) / sum(dm(m) for m in mm)
+    for n_, l_ in (('ขาย B20', b_), ('ไม่ขาย B20', pe)): x0, x1 = av(l_, bf, 'b7', 'b20'), av(l_, l3, 'b7', 'b20'); chk('ดีเซลรวมก่อน–หลัง สาขาที่' + n_, True, f'\n{num(x0)}\n' in YS.replace('\n\n', '\n') and f'\n{num(x1)}\n' in YS.replace('\n\n', '\n') and pc(x1, x0) in YS)
+    for t in ST_:
+        nm_ = STN[t]['station_name']; dd_, gg_ = Q(t, c_, 'b7', 'b20'), Q(t, c_, 'e20', 'g95', 'g91'); rw = next((x for x in YS.split('\n') if x.startswith(nm_ + ' ' + t[0])), '')
+        chk('B20/E20 รายสาขา ' + nm_, True, f'{num(dd_ / dm(c_))}\t' in rw and (f"{Q(t, c_, 'b20') / dd_ * 100:.1f}%" if t in b_ else 'ยังไม่ขาย') in rw and (not gg_ or f'{num(gg_ / dm(c_))}\t' in rw) and (t not in e_ or f"{Q(t, c_, 'e20') / gg_ * 100:.1f}%" in rw))
+
 print(f'ตรงกัน {ok} ข้อ · ไม่ตรง {len(bad)} ข้อ'); [print('  ✗', b) for b in bad]; sys.exit(1 if bad else 0)

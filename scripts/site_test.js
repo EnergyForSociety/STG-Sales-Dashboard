@@ -88,6 +88,11 @@ srv.listen(8099, async () => {
   const strat = await p.evaluate(() => document.getElementById('dc-root').innerText);
   ok(/Customer Lifetime Value \(CLV\)[\s\S]{0,40}ไม่คำนวณ/.test(strat), 'หน้ากลยุทธ์ระบุว่าไม่คำนวณ CLV พร้อมเหตุผล');
   ok(/เทียบเท่าลิตร/.test(strat), 'หน้ากลยุทธ์แสดงปริมาณ LPG เทียบเท่าลิตรพร้อม factor ที่ใช้');
+  const bio = await p.evaluate(async () => { const S = STAR, q = l => 'section[aria-label="' + l + '"]', root = document.querySelector(q('กลยุทธ์ B20 และ E20')); if (!root) return {}; const t = () => root.isConnected ? root.innerText : document.querySelector(q('กลยุทธ์ B20 และ E20')).innerText, pol = document.querySelector(q('นโยบายรัฐเรื่อง B20 และ E20'));
+    const r = { links: [...pol.querySelectorAll('a')].every(a => /^https:\/\//.test(a.href) && a.rel.includes('noopener')) && pol.querySelectorAll('a').length === S.data.biofuel.items.length + 2, checked: /ตรวจนโยบายล่าสุด/.test(t()), rows: document.querySelectorAll(q('แผน B20 และ E20 รายสาขา') + ' tbody tr').length };
+    const kpi = t().split('เรื่องที่ควรทำ')[0]; S.S.preset = 'm2026-08'; S.fire(); await new Promise(z => setTimeout(z, 900)); r.fixed = t().split('เรื่องที่ควรทำ')[0] === kpi; S.S.preset = 'lastmonth'; S.fire(); return r; });
+  ok(bio.links && bio.checked && bio.rows > 0, 'กลยุทธ์ B20/E20: นโยบายทุกข้อมีลิงก์แหล่งข่าวและวันที่ตรวจ', JSON.stringify(bio));
+  ok(bio.fixed, 'กลยุทธ์ B20/E20: ตัวเลขใช้เดือนที่จบแล้ว ไม่เปลี่ยนตามตัวกรองช่วงเวลา');
   await p.evaluate(() => { location.hash = '#/Maint'; }); await p.waitForTimeout(900);
   const mt = await p.evaluate(() => document.getElementById('dc-root').innerText);
   ok(/ใบงานค้างอยู่/.test(mt) && /เกิน SLA/.test(mt), 'หน้าซ่อมบำรุงแสดงใบงานค้างและงานเกิน SLA จากระบบ Factorium');

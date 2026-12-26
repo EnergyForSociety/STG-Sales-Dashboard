@@ -823,6 +823,81 @@ window.STAR_PAGES = (function () {
     };
   };
 
+  /* ================= กลยุทธ์ · B20 และ E20 =================
+     ยอดขายและกำไรขั้นต้นมาจากใบขาย TRCloud (ต้นทุนในใบขาย) · นโยบายและราคาหน้าปั๊มมาจาก config/policy_biofuel.json (มีลิงก์ข่าว)
+     ใช้เดือนที่จบแล้ว ไม่ตามตัวกรองช่วงเวลา · ก่อน = 2 เดือนเต็มก่อนเดือนแรกที่ขาย B20 · หลัง = 3 เดือนเต็มล่าสุด */
+  var BIO_COL = { b20: '#E08E45', b7: '#3B8FD9', e20: '#2F9E62' };
+  var bioStrat = function (self) {
+    var st = self.state || {}, B = S.data.biofuel, F = {}, ms = [], sm = function (l, f) { return l.reduce(function (z, x) { return z + f(x); }, 0); };
+    if (!B) return { on: false };
+    var KD = [[/HSD_B20/, 'b20'], [/HSD_B7$/, 'b7'], [/Gasohol_E20/, 'e20'], [/Gasohol_95$/, 'g95'], [/Gasohol_91$/, 'g91']], kind = S.P.map(function (p) { for (var i = 0; i < KD.length; i++) if (KD[i][0].test(p.id)) return KD[i][1]; return null; });
+    S.L.forEach(function (l) { var k = kind[l[3]]; if (!k) return; var m = S.dayDate(l[0]).toISOString().slice(0, 7), u = F[l[2]] = F[l[2]] || {}, o = u[m] = u[m] || {}, a = o[k] = o[k] || [0, 0, 0]; if (ms.indexOf(m) < 0) ms.push(m); a[0] += l[5]; a[1] += l[7]; a[2] += l[8] || 0; });
+    ms.sort(); var nd = function (m) { return new Date(Date.UTC(+m.slice(0, 4), +m.slice(5), 0)).getUTCDate(); }, last = S.dayDate(S.MAXDAY).toISOString().slice(0, 10);
+    ms = ms.filter(function (m) { return m + '-' + nd(m) <= last; }); if (!ms.length) return { on: false };
+    var cm = ms[ms.length - 1], mL = function (m, y) { return S.TH_M[+m.slice(5) - 1] + (y === false ? '' : ' ' + String(+m.slice(0, 4) + 543).slice(2)); };
+    var us = Object.keys(F).map(Number), g = function (u, m, k, j) { var o = (F[u][m] || {})[k]; return o ? o[j || 0] : 0; }, nm = function (u) { return S.U[u].station_name + (S.U[u].company === 'TWP' ? ' (TWP)' : ''); };
+    var die = function (u, m) { return g(u, m, 'b7') + g(u, m, 'b20'); }, gas = function (u, m) { return g(u, m, 'e20') + g(u, m, 'g95') + g(u, m, 'g91'); };
+    us = us.filter(function (u) { return die(u, cm) + gas(u, cm) > 0; }).sort(function (x, y) { return die(y, cm) - die(x, cm); });
+    var has = function (k) { return us.filter(function (u) { return g(u, cm, k) > 0; }); }, U20 = has('b20'), UE = has('e20'), U91 = has('g91'), no20 = us.filter(function (u) { return U20.indexOf(u) < 0 && die(u, cm) > 0; });
+    var tot = function (l, k, m) { return sm(l, function (u) { return g(u, m, k); }); }, m3 = ms.slice(-3), pc = function (v) { return S.fmt(v, 1) + '%'; };
+    var gpl = function (l, k) { var q = 0, v = 0; l.forEach(function (u) { m3.forEach(function (m) { q += g(u, m, k); v += g(u, m, k, 1) - g(u, m, k, 2); }); }); return q ? v / q : null; }, m3L = mL(m3[0], false) + '–' + mL(m3[m3.length - 1]);
+    /* วันที่และสถานะนโยบาย ใช้วันที่ของเครื่องผู้ดู */
+    var now = new Date(), t0 = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()), dd = function (s) { return Math.round((Date.parse(s + 'T00:00:00Z') - t0) / 864e5); }, dL = function (s) { return +s.slice(8) + ' ' + mL(s.slice(0, 7)); };
+    var left = dd(B.tax.to), pr = B.prices, d20 = pr.b7 - pr.b20, dE = pr.g95 - pr.e20, bt = function (v) { return S.fmt(v, 2); };
+    var items = B.items.map(function (x) {
+      var s = x.draft ? ['ร่าง', PILL_NA] : x.to && dd(x.to) < 0 ? ['สิ้นสุดแล้ว', PILL_NA] : dd(x.from) > 0 ? ['เริ่มใน ' + dd(x.from) + ' วัน', PILL_WAIT] : x.to ? [dd(x.to) === 0 ? 'วันสุดท้าย' : 'มีผล · เหลือ ' + dd(x.to) + ' วัน', PILL_OK] : ['ถึงกำหนดเริ่มแล้ว', PILL_OK];
+      return { when: x.when || dL(x.from) + (x.to ? ' – ' + dL(x.to) : ' เป็นต้นไป'), name: x.name, text: x.text, effect: x.effect, src: x.src + ' ↗', url: x.url, st: s[0], stSt: s[1] };
+    });
+    var q20 = tot(us, 'b20', cm), qE = tot(us, 'e20', cm), pm = ms[ms.length - 2], g20 = gpl(U20, 'b20'), g7 = gpl(U20, 'b7'), gE = gpl(UE, 'e20'), g95 = gpl(UE, 'g95');
+    var sh20 = q20 / sm(us, function (u) { return die(u, cm); }) * 100, shE = qE / sm(us, function (u) { return gas(u, cm); }) * 100, chg = function (a, b) { return b ? { v: (a >= b ? '▲ ' : '▼ ') + S.pct(a, b), st: NUM + 'font-weight: 600; color: ' + (a >= b ? UP : DOWN) } : { v: '', st: '' }; };
+    var c20 = pm ? chg(q20, tot(us, 'b20', pm)) : chg(0, 0), cE = pm ? chg(qE, tot(us, 'e20', pm)) : chg(0, 0);
+    var kpis = [
+      { label: 'B20 · ' + mL(cm), value: S.fmt(q20), unit: 'ลิตร', d: c20.v, dSt: c20.st, note: 'จากเดือนก่อน · ขาย ' + U20.length + ' จาก ' + us.length + ' สาขา · เป็น ' + pc(sh20) + ' ของดีเซลทุกสาขาเรา (ทั่วประเทศ ' + pc(B.nation.b20_pct) + ')', bar: BIO_COL.b20 },
+      { label: 'E20 · ' + mL(cm), value: S.fmt(qE), unit: 'ลิตร', d: cE.v, dSt: cE.st, note: 'จากเดือนก่อน · ขาย ' + UE.length + ' จาก ' + us.length + ' สาขา · เป็น ' + pc(shE) + ' ของแก๊สโซฮอล์ทุกสาขาเรา (ทั่วประเทศ ' + pc(B.nation.e20_pct) + ' ของกลุ่มเบนซิน)', bar: BIO_COL.e20 },
+      { label: 'ถูกกว่าที่หน้าปั๊ม', value: bt(d20), unit: 'บาท/ลิตร', d: '', dSt: '', note: 'B20 เทียบ B7 · ส่วน E20 ถูกกว่าแก๊สโซฮอล์ 95 อยู่ ' + bt(dE) + ' บาท · ' + pr.note + ' ' + dL(pr.date), bar: '#8B6BC7' },
+      { label: 'กำไรขั้นต้น B20 ต่อลิตร', value: bt(g20), unit: 'บาท', d: '', dSt: '', note: 'B7 สาขาเดียวกัน ' + bt(g7) + ' · E20 ' + bt(gE) + ' เทียบแก๊สโซฮอล์ 95 ' + bt(g95) + ' · ' + m3L + ' ต้นทุนในใบขาย', bar: BIO_COL.b7 }];
+    /* กราฟรายเดือน */
+    var MET = { b20: ['B20 ลิตร/วัน', 'B20 ขายเฉลี่ยต่อวัน (ลิตร)', U20, function (u, m) { return g(u, m, 'b20') / nd(m); }, 0], b20p: ['B20 %', 'B20 คิดเป็นกี่ % ของดีเซล (B7 + B20)', U20, function (u, m) { return die(u, m) ? g(u, m, 'b20') / die(u, m) * 100 : 0; }, 0], e20: ['E20 ลิตร/วัน', 'E20 ขายเฉลี่ยต่อวัน (ลิตร)', UE, function (u, m) { return g(u, m, 'e20') / nd(m); }, 0], e20p: ['E20 %', 'E20 คิดเป็นกี่ % ของแก๊สโซฮอล์ (91 + 95 + E20)', UE, function (u, m) { return gas(u, m) ? g(u, m, 'e20') / gas(u, m) * 100 : 0; }, 0] };
+    var mk = st.bioM || 'b20', T = MET[mk], C2 = [mk[0] === 'b' ? '#E08E45' : '#2F9E62', '#3B8FD9', '#8B6BC7'], pill = function (on) { return 'min-height: 34px; padding: 0 14px; border-radius: 999px; font: inherit; font-size: 13px; cursor: pointer; border: 1px solid ' + (on ? 'var(--brand); background: var(--brand); color: var(--card)' : 'var(--line2); background: transparent; color: var(--ink)'); };
+    var show = T[2].slice(0, 3), lm = ms.filter(function (m) { return mk[0] === 'e' || U20.some(function (u) { return g(u, m, 'b20') > 0; }); }), pcU = /p$/.test(mk) ? '%' : '';
+    var ln = pbLine(lm.length, show.map(function (u, j) { return { name: nm(u), color: C2[j], width: 3, dots: true, labels: true, fmt: function (v) { return S.fmt(v) + pcU; }, pts: lm.map(function (m, i) { return [i, T[3](u, m), nm(u) + ' ' + mL(m) + ': ' + S.fmt(T[3](u, m), 1) + (pcU || ' ลิตร/วัน')]; }) }; }), lm.map(function (m, i) { return [i, mL(m, false)]; }), { split: true, yfmt: function (v) { return S.fmt(v) + pcU; } });
+    /* ก่อน–หลังมี B20: สาขาในบริษัทเดียวกัน แยกกลุ่มที่ขายและไม่ขาย */
+    var m0 = ms.filter(function (m) { return U20.some(function (u) { return g(u, m, 'b20') > 0; }); })[0], bf = ms.slice(Math.max(0, ms.indexOf(m0) - 2), ms.indexOf(m0)), co = U20.length ? S.U[U20[0]].company : '', peer = no20.filter(function (u) { return S.U[u].company === co; });
+    var pd = function (l, k, mm) { return sm(l, function (u) { return sm(mm, function (m) { return g(u, m, k); }); }) / sm(mm, nd); }, cmp = null;
+    if (U20.length && peer.length && bf.length === 2 && m3.every(function (m) { return m > m0; })) {
+      var A = { b7a: pd(U20, 'b7', bf), b7b: pd(U20, 'b7', m3), b20: pd(U20, 'b20', m3), pa: pd(peer, 'b7', bf), pb: pd(peer, 'b7', m3) }, mx = Math.max(A.b7a, A.b7b + A.b20, A.pa, A.pb), bfL = mL(bf[0], false) + '–' + mL(bf[1]);
+      var W = function (v, c) { return 'width: ' + (v / mx * 100).toFixed(1) + '%; background: ' + c; }, row = function (l, a, b) { return { l: l, t: S.fmt(a + b), s1: W(a, BIO_COL.b7), s2: W(b, BIO_COL.b20), tip: l + ': B7 ' + S.fmt(a) + ' + B20 ' + S.fmt(b) + ' ลิตร/วัน' }; }, d1 = (A.b7b + A.b20) / A.b7a - 1, d2 = A.pb / A.pa - 1;
+      var pct = function (v) { return (v >= 0 ? '+' : '−') + S.fmt(Math.abs(v) * 100, 1) + '%'; }, dS = function (v) { return NUM + 'font-size: 22px; font-weight: 600; color: ' + (v >= 0 ? UP : DOWN); };
+      cmp = { A: A, d1: d1, d2: d2, pct: pct, sub: 'ลิตรต่อวันรวมทั้งกลุ่ม · ก่อนมี B20 (' + bfL + ') เทียบ 3 เดือนล่าสุด (' + m3L + ')', groups: [{ n: 'สาขาที่ขาย B20', w: U20.map(nm).join(' · '), d: pct(d1), dSt: dS(d1), rows: [row('ก่อน', A.b7a, 0), row('ล่าสุด', A.b7b, A.b20)] }, { n: 'สาขา ' + co + ' ที่ยังไม่ขาย', w: peer.map(nm).join(' · '), d: pct(d2), dSt: dS(d2), rows: [row('ก่อน', A.pa, 0), row('ล่าสุด', A.pb, 0)] }],
+        read: 'ในสาขาที่ขาย B20 ลูกค้าเติม B7 ' + (A.b7b < A.b7a ? 'น้อยลง ' : 'เพิ่มขึ้น ') + S.fmt(Math.abs(A.b7b - A.b7a)) + ' ลิตรต่อวัน แต่ได้ B20 เพิ่ม ' + S.fmt(A.b20) + ' ลิตรต่อวัน ดีเซลรวมจึง' + (d1 >= 0 ? 'เพิ่ม ' : 'ลด ') + S.fmt(Math.abs(A.b7b + A.b20 - A.b7a)) + ' ลิตรต่อวัน', cav: 'เป็นการเทียบสาขาต่างทำเล จึงบอกแนวโน้มได้ แต่ยังยืนยันไม่ได้ว่า B20 เป็นสาเหตุเดียว' };
+    }
+    /* ตารางรายสาขา */
+    var tdC = 'padding: 10px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; ' + NUM, rk = 0, no = PILL_NA;
+    var rows = us.map(function (u) {
+      var d = die(u, cm), a = gas(u, cm), b = g(u, cm, 'b20'), e = g(u, cm, 'e20'), n9 = g(u, cm, 'g91'), act = [];
+      if (b) act.push('หาลูกค้ารถขนส่งประจำ'); else if (d) act.push('เปิด B20 ลำดับ ' + (++rk) + (n9 ? ' โดยดูถัง 91 ก่อน' : ''));
+      if (n9 && e) act.push('ย้ายลูกค้า 91 ไป E20'); else if (a && !e) act.push('ถาม ' + (S.U[u].company === 'STP' ? 'PTG' : 'OR') + ' เรื่อง E20');
+      return { name: S.U[u].station_name, co: S.U[u].company + ' · ' + (S.U[u].brand || S.U[u].unit_name.replace('น้ำมัน ', '')), d: d ? S.fmt(d / nd(cm)) : '–', b: b ? pc(b / d * 100) : 'ยังไม่ขาย', bSt: b ? NUM + 'font-size: 15px; font-weight: 600; color: var(--num)' : no, a: a ? S.fmt(a / nd(cm)) : '–', e: e ? pc(e / a * 100) : a ? 'ยังไม่ขาย' : '–', eSt: e ? NUM + 'font-size: 15px; font-weight: 600; color: var(--num)' : a ? no : 'color: var(--muted)', n: n9 ? S.fmt(n9 / nd(cm)) : '–', act: act.join(' · '), td: tdC };
+    });
+    /* เรื่องที่ควรทำ */
+    var fg = function (c) { return NUM + 'font-size: 20px; font-weight: 600; color: ' + c; }, N1 = peer.length ? peer : no20, q91 = tot(U91, 'g91', cm), d91 = pr.g91 - pr.e20, ins = [];
+    ins.push(left >= 0 ? { bar: '#E4572E', title: 'วางแผนราคาหลังหมดมาตรการลดภาษี', fig: 'เหลือ ' + left + ' วัน', figSt: fg(DOWN), fact: 'มาตรการสิ้นสุด ' + dL(B.tax.to) + ' ภาษีที่ลดอยู่ B20 ' + bt(B.tax.b20) + ' และ E20 ' + bt(B.tax.e20) + ' บาท/ลิตร เทียบกับส่วนต่างหน้าปั๊มตอนนี้ ' + bt(d20) + ' และ ' + bt(dE) + ' บาท', act: 'ติดตามมติ ครม. ช่วงกลาง ม.ค. คุมสต๊อกใกล้วันสิ้นสุด และรอผลก่อนลงทุนถังหรือหัวจ่ายใหม่' }
+      : { bar: '#E4572E', title: 'มาตรการลดภาษีครบกำหนดแล้ว', fig: dL(B.tax.to), figSt: fg(DOWN), fact: 'ข้อมูลนโยบายในหน้านี้ตรวจล่าสุด ' + dL(B.checked), act: 'ตรวจว่า ครม. ต่ออายุหรือไม่ และอัปเดตราคาหน้าปั๊มก่อนใช้ตัดสินใจ' });
+    if (cmp && cmp.d1 > cmp.d2) ins.push({ bar: BIO_COL.b20, title: 'ขอเปิด B20 ในสาขา ' + co + ' ที่เหลือ', fig: cmp.pct(cmp.d1) + ' เทียบ ' + cmp.pct(cmp.d2), figSt: fg(UP), fact: 'ดีเซลรวมของสาขาที่ขาย B20 เทียบกับสาขาที่ไม่ขาย · ' + N1.map(nm).join(' ') + ' ขายดีเซลรวม ' + S.fmt(sm(N1, function (u) { return die(u, cm); }) / nd(cm)) + ' ลิตรต่อวัน และยังไม่มี B20', act: 'สอบถาม PTG เรื่องรอบขยาย B20 โดยเริ่มที่' + nm(N1[0]) + ' และตรวจว่ามีถังกับหัวจ่ายว่างหรือไม่' });
+    var pf = dd(B.parts.from); ins.push({ bar: BIO_COL.b7, title: 'รับลูกค้าจากโครงการเปลี่ยนอุปกรณ์รถ', fig: pf > 0 ? 'เริ่มใน ' + pf + ' วัน' : 'เริ่ม ' + dL(B.parts.from), figSt: fg('var(--num)'), fact: 'รัฐช่วยประมาณ ' + S.fmt(B.parts.min) + '–' + S.fmt(B.parts.max) + ' บาทต่อราย ให้รถเดิมเติม E20 และ B20 ได้ เงื่อนไขยังไม่สรุป', act: 'ติดป้ายราคาและรุ่นรถที่เติมได้ที่' + U20.concat(UE).map(nm).join(' ') + ' และติดต่อศูนย์บริการใกล้สาขาเพื่อแนะนำลูกค้าให้กัน' });
+    if (U91.length && UE.length) ins.push({ bar: BIO_COL.e20, title: 'ย้ายลูกค้าแก๊สโซฮอล์ 91 ไป E20', fig: S.fmt(q91) + ' ลิตร', figSt: fg('var(--num)'), fact: 'ยอด 91 เดือน ' + mL(cm) + ' จาก ' + U91.map(nm).join(' ') + ' · E20 ถูกกว่า 91 อยู่ ' + bt(d91) + ' บาท/ลิตร และร่างแผนรัฐให้เลิกขาย 91 ภายในปี 2570', act: 'ให้พนักงานช่วยเช็กรุ่นรถและแนะนำ E20 · ถามแบรนด์ว่าหลังเลิก 91 จะใช้ถังเดิมขาย B20 ได้หรือไม่' });
+    ins.push({ bar: '#8B6BC7', title: Math.abs(g20 - g7) < 0.1 ? 'กำไรต่อลิตรใกล้เคียง B7 กำไรเพิ่มต้องมาจากจำนวนลิตร' : g20 > g7 ? 'B20 กำไรต่อลิตรสูงกว่า B7' : 'B20 กำไรต่อลิตรต่ำกว่า B7', fig: bt(g20) + ' เทียบ ' + bt(g7), figSt: fg('var(--num)'), fact: 'บาทต่อลิตร ' + m3L + ' ก่อนค่าใช้จ่าย · เดือน ' + mL(cm) + ' กำไรต่อลิตรของน้ำมันเกือบทุกชนิดต่ำกว่าเดือนก่อน', act: 'วัดผลด้วยลิตรดีเซลรวมต่อวันและยอดร้านค้าในสาขา ไม่ใช่ยอด B20 อย่างเดียว' });
+    if (ms.length > 1) { var gm = function (m) { var q = 0, v = 0; us.forEach(function (u) { ['b7', 'b20', 'e20', 'g95', 'g91'].forEach(function (k) { q += g(u, m, k); v += g(u, m, k, 1) - g(u, m, k, 2); }); }); return v / q; }; ins[ins.length - 1].fact = 'บาทต่อลิตร ' + m3L + ' ก่อนค่าใช้จ่าย · น้ำมันทุกชนิดรวมกัน ' + mL(cm) + ' ได้ ' + bt(gm(cm)) + ' บาท จาก ' + bt(gm(pm)) + ' บาทใน ' + mL(pm, false); }
+    /* ตารางข้อมูลและ CSV */
+    var on = !!(st.pbTbl || {}).bio, thS = 'padding: 8px 10px; border-bottom: 2px solid var(--line2); font-size: 13px; color: var(--muted); font-weight: 600; white-space: nowrap; text-align: ', tdS = 'padding: 8px 10px; border-bottom: 1px solid var(--line); color: var(--ink); white-space: nowrap; ';
+    var cols = ['เดือน', 'สาขา', 'B20 (ลิตร)', 'B7 (ลิตร)', 'B20 %', 'E20 (ลิตร)', '91 + 95 (ลิตร)', 'E20 %'], raw = []; ms.slice().reverse().forEach(function (m) { us.forEach(function (u) { var b = g(u, m, 'b20'), d = die(u, m), e = g(u, m, 'e20'), a = gas(u, m); if (d + a) raw.push([mL(m), nm(u), b, g(u, m, 'b7'), d ? b / d * 100 : 0, e, a - e, a ? e / a * 100 : 0]); }); });
+    var tb = { on: on, pressed: String(on), lbl: on ? 'ซ่อนตาราง' : 'ตาราง', st: pill(on), toggle: function () { var t = Object.assign({}, st.pbTbl || {}); t.bio = !on; self.setState({ pbTbl: t }); }, csv: function () { S.csv('STAR_B20_E20.csv', cols, raw.map(function (r) { return r.map(function (v) { return typeof v === 'number' ? +v.toFixed(2) : v; }); })); },
+      cols: cols.map(function (h, j) { return { h: h, st: thS + (j > 1 ? 'right' : 'left') }; }), rows: raw.map(function (r) { return { cells: r.map(function (v, j) { return { v: typeof v === 'number' ? (j === 4 || j === 7 ? pc(v) : S.fmt(v)) : v, st: tdS + (j > 1 ? 'text-align: right; ' + NUM : '') }; }) }; }) };
+    var old = -dd(B.checked);
+    return { on: true, items: items, kpis: kpis, ln: ln, lnSub: T[1] + ' · เริ่มแกนที่ 0', modes: Object.keys(MET).map(function (k) { var o = k === mk; return { label: MET[k][0], pressed: String(o), st: pill(o), pick: function () { self.setState({ bioM: k }); } }; }), cmp: cmp || { groups: [] }, hasCmp: !!cmp, rows: rows, rowSub: mL(cm) + ' · เรียงตามดีเซลที่ขายต่อวัน · ลำดับเปิด B20 ดูจากปริมาณดีเซลอย่างเดียว ยังไม่ได้ดูถัง หัวจ่าย และคู่แข่ง', ins: ins, tb: tb,
+      sub: 'ยอดขายและกำไรจาก TRCloud ถึง ' + mL(cm) + ' · ไม่เปลี่ยนตามตัวกรอง · ตรวจนโยบายล่าสุด ' + dL(B.checked) + (old > 30 ? ' ⚠ เกิน 30 วันแล้ว ควรตรวจใหม่' : ''), srcP: 'ราคาหน้าปั๊ม: ' + pr.src + ' ↗', urlP: pr.url, srcN: 'สัดส่วนทั่วประเทศ: ' + B.nation.src + ' ' + B.nation.period + ' ↗', urlN: B.nation.url };
+  };
+
   /* ================= กลยุทธ์ · ภาพรวมการเติบโต =================
      เทียบช่วงที่เลือกกับช่วงก่อนหน้าจากเอกสารขายจริง · same-store = หน่วยธุรกิจที่มียอดทั้งสองช่วง
      ไม่คำนวณ CLV และไม่สร้าง Market Segment เอง (ดูตาราง "สิ่งที่หน้านี้ยังไม่แสดง") */
@@ -938,7 +1013,8 @@ window.STAR_PAGES = (function () {
           { kpi: 'Pipeline · Win Rate · Sales Cycle', status: 'รอข้อมูล', why: 'ไม่พบเอกสาร lead ในระบบ และ SO อย่างเดียวไม่ใช่ pipeline — ต้องมี stage history, Won/Lost, วันที่ มูลค่า และผู้รับผิดชอบ' },
           { kpi: 'ผลจากเปิด/ปิดสาขา', status: 'รอยืนยัน', why: 'ทะเบียนสาขายังไม่มีวันเปิด–ปิดและวันเปลี่ยนบริษัท/ธุรกิจ · หน้านี้จึงแยกเป็น "มียอดเฉพาะช่วงใดช่วงหนึ่ง" แทนการสรุปว่าเปิดหรือปิด' }
         ];
-        return Object.assign(th, { pt: stamp(), kpis: kpis, tables: tables, ss: ss, movers: movers, limits: limits });
+        var bio = bioStrat(this);
+        return Object.assign(th, { bio: bio, pb: { tb: { bio: bio.tb || {} } }, pt: stamp(), kpis: kpis, tables: tables, ss: ss, movers: movers, limits: limits });
       }
     };
   };
